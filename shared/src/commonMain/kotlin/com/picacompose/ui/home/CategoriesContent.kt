@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import top.yukonga.miuix.kmp.basic.IconButton
 import com.picacompose.ui.theme.SkinTokens
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -31,6 +32,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
@@ -235,7 +237,19 @@ fun CategoriesContent(
             Spacer(Modifier.height(10.dp))
         }
         item {
-            SectionTitle("全部分类")
+            SectionTitle(
+                text = "全部分类",
+                trailing = {
+                    // 先摆着，点了暂时没动作。
+                    PicaIconButton(onClick = {}) {
+                        PicaGlyph(
+                            icon = PicaIcon.Eye,
+                            modifier = Modifier.size(18.dp),
+                            tint = MiuixTheme.colorScheme.onSurfaceSecondary,
+                        )
+                    }
+                },
+            )
             Spacer(Modifier.height(12.dp))
         }
         val list = state.categories
@@ -275,12 +289,18 @@ fun CategoriesContent(
 }
 
 @Composable
-private fun SectionTitle(text: String) {
-    Text(
-        text = text,
-        style = MiuixTheme.textStyles.title4,
-        color = MiuixTheme.colorScheme.onBackground,
-    )
+private fun SectionTitle(text: String, trailing: (@Composable () -> Unit)? = null) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = text,
+            style = MiuixTheme.textStyles.title4,
+            color = MiuixTheme.colorScheme.onBackground,
+        )
+        if (trailing != null) {
+            Spacer(Modifier.width(2.dp))
+            trailing()
+        }
+    }
 }
 
 /** 「热门分类」里的一块磁贴，图是官方的方形图，标题在下面。 */
