@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.net.Uri
 import android.os.Message
 import android.webkit.WebChromeClient
@@ -33,6 +34,11 @@ actual fun PlatformWebView(
         modifier = modifier,
         factory = { context ->
             WebView(context).apply {
+                // 背景透明：WebView 用的是独立 Surface 的异步绘制，加载初期那片空白可能
+                // 以比自身大的尺寸合成，整片盖住（连顶栏一起白），但触摸仍按布局走 ——
+                // 表现就是「能点、看不见」。透明之后空白就露出底下的 Compose 内容。
+                // 页面自己有背景色，加载完的样子不受影响。
+                setBackgroundColor(Color.TRANSPARENT)
                 settings.javaScriptEnabled = true
                 settings.domStorageEnabled = true
                 // 让 target=_blank / window.open 走到 onCreateWindow，好在外面接下。
