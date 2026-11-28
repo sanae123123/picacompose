@@ -4,6 +4,7 @@ import com.picacompose.ui.components.PicaSurface
 import com.picacompose.ui.components.PicaIconButton
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.lazy.LazyListState
@@ -30,6 +31,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -38,10 +40,15 @@ import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.picacompose.data.HiddenSections
+import com.picacompose.data.SectionOrder
 import com.picacompose.data.pica
 import com.picacompose.picaapi.model.Category
 import com.picacompose.ui.components.PicaAlertDialog
@@ -51,6 +58,7 @@ import com.picacompose.ui.components.PicaIcon
 import com.picacompose.ui.components.PicaImage
 import com.picacompose.ui.components.PicaTextButton
 import com.picacompose.ui.components.rememberDialogPop
+import kotlin.math.roundToInt
 import com.picacompose.ui.components.url
 
 /**
@@ -177,6 +185,8 @@ fun CategoriesContent(
     val scope = rememberCoroutineScope()
     // 「隐藏分区」面板开着没有。
     var showHiddenPanel by remember { mutableStateOf(false) }
+    // 「分区排序」面板开着没有。
+    var showSortPanel by remember { mutableStateOf(false) }
     // 数据放在外层（[CategoriesState]），整页开开关关、栏与栏之间来回切都不重拉。
     LaunchedEffect(state) { state.ensureLoaded() }
 
@@ -258,12 +268,21 @@ fun CategoriesContent(
                             tint = MiuixTheme.colorScheme.onSurfaceSecondary,
                         )
                     }
+                    PicaIconButton(onClick = { showSortPanel = true }) {
+                        PicaGlyph(
+                            icon = PicaIcon.Edit,
+                            modifier = Modifier.size(18.dp),
+                            tint = MiuixTheme.colorScheme.onSurfaceSecondary,
+                        )
+                    }
                 },
             )
             Spacer(Modifier.height(12.dp))
         }
-        // 勾了「隐藏分区」的那几个不摆出来；勾选状态一变就重算。
-        val list = state.categories?.filterNot { HiddenSections.isHidden(HiddenSections.keyOf(it)) }
+        // 勾了「隐藏分区」的那几个不摆出来；勾选状态一变就重算，顺序按拖动留下的记录。
+        val list = state.categories
+            ?.filterNot { HiddenSections.isHidden(HiddenSections.keyOf(it)) }
+            ?.let { shown -> SectionOrder.apply(shown) { category -> HiddenSections.keyOf(category) } }
         when {
             state.error != null -> item { FailedBlock(state.error.orEmpty()) { scope.launch { state.load() } } }
             list == null -> item { LoadingBlock("正在拉分类…") }
@@ -304,12 +323,19 @@ fun CategoriesContent(
             onDismiss = { showHiddenPanel = false },
         )
     }
+
+    if (showSortPanel) {
+        SortSectionsDialog(
+            categories = state.categories.orEmpty(),
+            onDismiss = { showSortPanel = false },
+        )
+    }
 }
 
 /**
  * 「隐藏分区」面板：跟设置里切换账号一个样子，竖着排一列，勾上的分区不在「全部分类」里显示。
  *
- * 分区不少（几十个），给个高度上限自己滞，免得弹窗顶出屏幕。
+ * 分区不少（几十个），给个高度上限自己滚，免得弹窗顶出屏幕。
  */
 @Composable
 private fun HiddenSectionsDialog(
@@ -358,6 +384,149 @@ private fun HiddenSectionsDialog(
         },
         confirmButton = { PicaTextButton(onClick = pop::dismiss) { Text("完成") } },
     )
+}
+
+/**
+ * 「分区排序」面板：跟隐藏分区同一套列表，但长按能拖。
+ *
+ * 拖的过程中只改本地偏移，松手才把最终位置落盘；只记 key 的先后，分区本身不进存储。
+ */
+@Composable
+private fun SortSectionsDialog(
+    categories: List<Category>,
+    onDismiss: () -> Unit,
+) {
+    val colors = MiuixTheme.colorScheme
+    val pop = rememberDialogPop(onDismiss)
+    val scroll = rememberScrollState()
+    val density = LocalDensity.current
+    val itemHeight = 48.dp
+    val itemHeightPx = with(density) { itemHeight.toPx() }
+    val viewportPx = with(density) { 420.dp.toPx() }
+
+    var dragging by remember { mutableStateOf<Int?>(null) }
+    var dragOffset by remember { mutableFloatStateOf(0f) }
+
+    // 一打开就把当前全部分区补进顺序里，好让这里拖到的位置跟外面看到的序号对得上。
+    LaunchedEffect(categories) {
+        SectionOrder.ensure(categories.map { HiddenSections.keyOf(it) })
+    }
+
+    val ordered = remember(categories, SectionOrder.keys) {
+        val rank = SectionOrder.keys.withIndex().associate { (index, key) -> key to index }
+        categories.sortedBy { rank[HiddenSections.keyOf(it)] ?: Int.MAX_VALUE }
+    }
+
+    val targetIndex = dragging?.let { from ->
+        (from + (dragOffset / itemHeightPx).roundToInt()).coerceIn(0, ordered.size - 1)
+    }
+
+    // 拖到列表上下边缘时自己滚一点，不然分区多的时候拖不到头。
+    LaunchedEffect(dragging, dragOffset) {
+        val from = dragging ?: return@LaunchedEffect
+        val top = from * itemHeightPx + dragOffset
+        val bottom = top + itemHeightPx
+        val delta = when {
+            top < scroll.value -> -10f
+            bottom > scroll.value + viewportPx -> 10f
+            else -> 0f
+        }
+        if (delta != 0f) {
+            val consumed = scroll.dispatchRawDelta(delta)
+            // 列表往上滚了，手指下的那一项要跟着补回来，不然会越拖越偏。
+            if (consumed != 0f) dragOffset += consumed
+        }
+    }
+
+    PicaAlertDialog(
+        onDismissRequest = pop::dismiss,
+        pop = pop,
+        title = { Text("分区排序") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(scroll),
+            ) {
+                ordered.forEachIndexed { index, category ->
+                    val isDragging = dragging == index
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(itemHeight)
+                            .zIndex(if (isDragging) 1f else 0f)
+                            .graphicsLayer {
+                                // 被拖的那一项跟着手指走，中间那几项让出位置。
+                                translationY = if (isDragging) {
+                                    dragOffset
+                                } else {
+                                    dragShift(dragging, targetIndex, index, itemHeightPx)
+                                }
+                                alpha = if (isDragging) 0.92f else 1f
+                            }
+                            .pointerInput(index, ordered.size) {
+                                detectDragGesturesAfterLongPress(
+                                    onDragStart = {
+                                        dragging = index
+                                        dragOffset = 0f
+                                    },
+                                    onDrag = { change, amount ->
+                                        change.consume()
+                                        dragOffset += amount.y
+                                    },
+                                    onDragEnd = {
+                                        val from = dragging
+                                        if (from != null) {
+                                            val to = (from + (dragOffset / itemHeightPx).roundToInt())
+                                                .coerceIn(0, ordered.size - 1)
+                                            if (to != from) SectionOrder.move(from, to)
+                                        }
+                                        dragging = null
+                                        dragOffset = 0f
+                                    },
+                                    onDragCancel = {
+                                        dragging = null
+                                        dragOffset = 0f
+                                    },
+                                )
+                            }
+                            .padding(horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        PicaGlyph(
+                            icon = PicaIcon.Menu,
+                            modifier = Modifier.size(16.dp),
+                            tint = colors.onSurfaceSecondary,
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            text = category.title,
+                            style = MiuixTheme.textStyles.body1,
+                            color = colors.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = { PicaTextButton(onClick = pop::dismiss) { Text("完成") } },
+    )
+}
+
+/**
+ * 拖动时非拖拽项要让出多少：被拖的项越过谁，谁就往反方向挪一行。
+ *
+ * 只算绘制偏移不改布局，松手之后再真正改顺序，中途不会打断手势。
+ */
+private fun dragShift(dragging: Int?, target: Int?, index: Int, itemHeightPx: Float): Float {
+    if (dragging == null || target == null || index == dragging) return 0f
+    return when {
+        dragging < target && index in (dragging + 1)..target -> -itemHeightPx
+        dragging > target && index in target until dragging -> itemHeightPx
+        else -> 0f
+    }
 }
 
 @Composable
