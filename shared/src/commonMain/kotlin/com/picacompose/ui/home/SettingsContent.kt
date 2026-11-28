@@ -498,7 +498,7 @@ fun SettingsContent(
         val pop = rememberDialogPop(onDismiss = { switchOpen = false })
         PicaAlertDialog(
             onDismissRequest = pop::dismiss,
-            modifier = pop.modifier,
+            pop = pop,
             title = { Text("切换账号") },
             text = {
                 Column(Modifier.fillMaxWidth()) {

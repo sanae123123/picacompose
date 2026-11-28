@@ -52,6 +52,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.picacompose.ui.components.DialogPop
 import com.picacompose.ui.components.MiuixTextColor
 import com.picacompose.ui.components.rememberDialogPop
 import com.picacompose.ui.components.vector
@@ -228,13 +229,14 @@ internal object Material3Renderer : SkinRenderer {
         text: (@Composable () -> Unit)?,
         confirmButton: @Composable () -> Unit,
         dismissButton: (@Composable () -> Unit)?,
+        pop: DialogPop?,
     ) {
         val colors = MaterialTheme.colorScheme
-        // 弹窗进出场跟返回手势都走 DialogPop：返回手势拖到哪，弹窗就缩到哪。
-        val pop = rememberDialogPop(onDismissRequest)
+        // 调用方自己接了手势就用它的，不然这里补一个，保证进出场有动画。
+        val host = pop ?: rememberDialogPop(onDismissRequest)
         Md3AlertDialog(
-            onDismissRequest = pop::dismiss,
-            modifier = modifier.then(pop.modifier),
+            onDismissRequest = host::dismiss,
+            modifier = modifier.then(host.modifier),
             containerColor = colors.surfaceContainerHigh,
             titleContentColor = colors.onSurface,
             textContentColor = colors.onSurfaceVariant,
@@ -242,7 +244,7 @@ internal object Material3Renderer : SkinRenderer {
             text = text?.let { content -> { MiuixTextColor(colors.onSurfaceVariant) { content() } } },
             // 返回手势必须注册在 Dialog 内部才会排到最前面；按钮槽一定存在，借它挂一下。
             confirmButton = {
-                pop.BackGesture()
+                host.BackGesture()
                 MiuixTextColor(colors.primary) { confirmButton() }
             },
             dismissButton = dismissButton?.let { content -> { MiuixTextColor(colors.primary) { content() } } },

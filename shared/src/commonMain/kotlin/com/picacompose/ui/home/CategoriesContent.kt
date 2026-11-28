@@ -44,6 +44,7 @@ import androidx.compose.ui.window.Dialog
 import com.picacompose.data.HiddenSections
 import com.picacompose.data.pica
 import com.picacompose.picaapi.model.Category
+import com.picacompose.ui.components.PicaAlertDialog
 import com.picacompose.ui.components.PicaCheckbox
 import com.picacompose.ui.components.PicaGlyph
 import com.picacompose.ui.components.PicaIcon
@@ -306,9 +307,9 @@ fun CategoriesContent(
 }
 
 /**
- * 「隐藏分区」面板：竖着一排复选框，勾上的分区不在「全部分类」里显示。
+ * 「隐藏分区」面板：跟设置里切换账号一个样子，竖着排一列，勾上的分区不在「全部分类」里显示。
  *
- * 分区不多（几十个），一口气摆进可滚的 Column 就行，不用分页。
+ * 分区不少（几十个），给个高度上限自己滞，免得弹窗顶出屏幕。
  */
 @Composable
 private fun HiddenSectionsDialog(
@@ -318,61 +319,45 @@ private fun HiddenSectionsDialog(
     val colors = MiuixTheme.colorScheme
     val pop = rememberDialogPop(onDismiss)
 
-    Dialog(onDismissRequest = pop::dismiss) {
-        pop.BackGesture()
-        PicaSurface(
-            shape = RoundedCornerShape(SkinTokens.cardRadius),
-            color = colors.surface,
-            modifier = pop.modifier.fillMaxWidth(),
-        ) {
-            Column {
-                Text(
-                    text = "隐藏分区",
-                    style = MiuixTheme.textStyles.title4,
-                    color = colors.onSurface,
-                    modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 20.dp, bottom = 6.dp),
-                )
-                // 选项多，给个高度上限自己滚，免得弹窗顶出屏幕。
-                Column(
-                    modifier = Modifier
-                        .heightIn(max = 420.dp)
-                        .verticalScroll(rememberScrollState()),
-                ) {
-                    categories.forEach { category ->
-                        val key = HiddenSections.keyOf(category)
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { HiddenSections.toggle(key) }
-                                .padding(horizontal = 22.dp, vertical = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            PicaCheckbox(
-                                checked = HiddenSections.isHidden(key),
-                                onCheckedChange = { HiddenSections.toggle(key) },
-                            )
-                            Spacer(Modifier.width(12.dp))
-                            Text(
-                                text = category.title,
-                                style = MiuixTheme.textStyles.body1,
-                                color = colors.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
+    PicaAlertDialog(
+        onDismissRequest = pop::dismiss,
+        // 缩放和返回手势都由引擎里那个弹窗统一接，modifier 不再重复挂。
+        pop = pop,
+        title = { Text("隐藏分区") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                categories.forEach { category ->
+                    val key = HiddenSections.keyOf(category)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { HiddenSections.toggle(key) }
+                            .padding(vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        PicaCheckbox(
+                            checked = HiddenSections.isHidden(key),
+                            onCheckedChange = { HiddenSections.toggle(key) },
+                        )
+                        Spacer(Modifier.width(12.dp))
+                        Text(
+                            text = category.title,
+                            style = MiuixTheme.textStyles.body1,
+                            color = colors.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(end = 12.dp),
-                    horizontalArrangement = Arrangement.End,
-                ) {
-                    PicaTextButton(onClick = pop::dismiss) { Text("完成") }
-                }
             }
-        }
-    }
+        },
+        confirmButton = { PicaTextButton(onClick = pop::dismiss) { Text("完成") } },
+    )
 }
 
 @Composable

@@ -13,6 +13,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.picacompose.ui.components.DialogPop
 import com.picacompose.ui.components.PicaIcon
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
@@ -154,6 +155,7 @@ internal interface SkinRenderer {
         text: (@Composable () -> Unit)?,
         confirmButton: @Composable () -> Unit,
         dismissButton: (@Composable () -> Unit)?,
+        pop: DialogPop?,
     )
 
     @Composable
