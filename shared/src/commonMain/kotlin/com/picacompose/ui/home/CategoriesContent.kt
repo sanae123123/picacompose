@@ -8,6 +8,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,6 +17,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -37,11 +40,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import com.picacompose.data.HiddenSections
 import com.picacompose.data.pica
 import com.picacompose.picaapi.model.Category
+import com.picacompose.ui.components.PicaCheckbox
 import com.picacompose.ui.components.PicaGlyph
 import com.picacompose.ui.components.PicaIcon
 import com.picacompose.ui.components.PicaImage
+import com.picacompose.ui.components.PicaTextButton
+import com.picacompose.ui.components.rememberDialogPop
 import com.picacompose.ui.components.url
 
 /**
@@ -166,6 +174,8 @@ fun CategoriesContent(
     searchButtonModifier: Modifier = Modifier,
 ) {
     val scope = rememberCoroutineScope()
+    // 「隐藏分区」面板开着没有。
+    var showHiddenPanel by remember { mutableStateOf(false) }
     // 数据放在外层（[CategoriesState]），整页开开关关、栏与栏之间来回切都不重拉。
     LaunchedEffect(state) { state.ensureLoaded() }
 
@@ -240,8 +250,7 @@ fun CategoriesContent(
             SectionTitle(
                 text = "全部分类",
                 trailing = {
-                    // 先摆着，点了暂时没动作。
-                    PicaIconButton(onClick = {}) {
+                    PicaIconButton(onClick = { showHiddenPanel = true }) {
                         PicaGlyph(
                             icon = PicaIcon.EyeOff,
                             modifier = Modifier.size(18.dp),
@@ -252,7 +261,8 @@ fun CategoriesContent(
             )
             Spacer(Modifier.height(12.dp))
         }
-        val list = state.categories
+        // 勾了「隐藏分区」的那几个不摆出来；勾选状态一变就重算。
+        val list = state.categories?.filterNot { HiddenSections.isHidden(HiddenSections.keyOf(it)) }
         when {
             state.error != null -> item { FailedBlock(state.error.orEmpty()) { scope.launch { state.load() } } }
             list == null -> item { LoadingBlock("正在拉分类…") }
@@ -282,6 +292,83 @@ fun CategoriesContent(
                         }
                         if (rows[index].size == 1) Spacer(Modifier.weight(1f))
                     }
+                }
+            }
+        }
+    }
+
+    if (showHiddenPanel) {
+        HiddenSectionsDialog(
+            categories = state.categories.orEmpty(),
+            onDismiss = { showHiddenPanel = false },
+        )
+    }
+}
+
+/**
+ * 「隐藏分区」面板：竖着一排复选框，勾上的分区不在「全部分类」里显示。
+ *
+ * 分区不多（几十个），一口气摆进可滚的 Column 就行，不用分页。
+ */
+@Composable
+private fun HiddenSectionsDialog(
+    categories: List<Category>,
+    onDismiss: () -> Unit,
+) {
+    val colors = MiuixTheme.colorScheme
+    val pop = rememberDialogPop(onDismiss)
+
+    Dialog(onDismissRequest = pop::dismiss) {
+        pop.BackGesture()
+        PicaSurface(
+            shape = RoundedCornerShape(SkinTokens.cardRadius),
+            color = colors.surface,
+            modifier = pop.modifier.fillMaxWidth(),
+        ) {
+            Column {
+                Text(
+                    text = "隐藏分区",
+                    style = MiuixTheme.textStyles.title4,
+                    color = colors.onSurface,
+                    modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 20.dp, bottom = 6.dp),
+                )
+                // 选项多，给个高度上限自己滚，免得弹窗顶出屏幕。
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    categories.forEach { category ->
+                        val key = HiddenSections.keyOf(category)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { HiddenSections.toggle(key) }
+                                .padding(horizontal = 22.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            PicaCheckbox(
+                                checked = HiddenSections.isHidden(key),
+                                onCheckedChange = { HiddenSections.toggle(key) },
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                text = category.title,
+                                style = MiuixTheme.textStyles.body1,
+                                color = colors.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(end = 12.dp),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    PicaTextButton(onClick = pop::dismiss) { Text("完成") }
                 }
             }
         }
