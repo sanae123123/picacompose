@@ -18,6 +18,30 @@ composeCompiler {
     reportsDestination = layout.buildDirectory.dir("compose-reports")
 }
 
+// 版本号只在 gradle.properties 里写一份。界面和帮助页要显示，就生成成常量，
+// 免得 build.gradle 改到 0.1.10 了、源码里还挂着 0.1.8。
+val appVersionName = providers.gradleProperty("appVersionName").get()
+val appVersionOutDir = layout.buildDirectory.dir("generated/appVersion")
+
+val generateAppVersion = tasks.register("generateAppVersion") {
+    val outDir = appVersionOutDir
+    val version = appVersionName
+    inputs.property("version", version)
+    outputs.dir(outDir)
+    doLast {
+        val file = outDir.get().file("com/picacompose/data/AppVersion.kt").asFile
+        file.parentFile.mkdirs()
+        file.writeText(
+            """
+            |// 由 build.gradle.kts 生成，别手改。
+            |package com.picacompose.data
+            |
+            |const val APP_VERSION = "$version"
+            |""".trimMargin(),
+        )
+    }
+}
+
 kotlin {
     androidLibrary {
         namespace = "com.picacompose.shared"
@@ -32,6 +56,10 @@ kotlin {
     jvm()
 
     sourceSets {
+        commonMain {
+            kotlin.srcDir(generateAppVersion)
+        }
+
         commonMain.dependencies {
             api(projects.picaapi)
             implementation(compose.runtime)
