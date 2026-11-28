@@ -15,6 +15,8 @@ import java.util.concurrent.Executors
  */
 object WebViewProxy {
 
+    private val kv = platformKeyValueStore()
+
     private val executor = Executors.newSingleThreadExecutor()
 
     private val controller: ProxyController? by lazy {
@@ -27,6 +29,15 @@ object WebViewProxy {
 
     /** 这台设备的 WebView 支持代理覆盖吗；不支持就别调后面那几个。 */
     fun isSupported(): Boolean = controller != null
+
+    /**
+     * 打开没有。现在默认关着：这条链路还在验证，别让它影响正常浏览。
+     *
+     * 用持久化开关而不是写死 false，以后在设置里加个开关就能直接接上。
+     */
+    fun isEnabled(): Boolean = kv.get(ENABLED_KEY) == "1"
+
+    private const val ENABLED_KEY = "webview.proxyEnabled"
 
     /** 把 WebView 的请求导到 `127.0.0.1:port`。本机地址走直连，别把自己也绕进去。 */
     fun install(port: Int) {
