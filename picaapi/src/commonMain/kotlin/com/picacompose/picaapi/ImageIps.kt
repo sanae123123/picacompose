@@ -78,6 +78,31 @@ object ImageIps {
     @Volatile
     private var turn: Int = 0
 
+    /**
+     * 卡过图的地址：排在池子最后。
+     *
+     * 降级落在 IP 上、不落在整条线路上 —— 同一条线路换一台地址往往就通了，把整条线路
+     * 判死刑只会白地赶走一批本来能用的地址。下一轮测速（[clearDemoted]）会把这份成见
+     * 清掉，让实测结果说了算。
+     */
+    private val demoted = LinkedHashSet<String>()
+
+    /**
+     * 把一台地址降级：下次排到最后，不再第一个拿去试。
+     *
+     * 返回 false 表示这台已经降过了（一屏图同时卡住时别反复挪）。
+     */
+    fun demote(ip: String): Boolean {
+        if (!demoted.add(ip)) return false
+        turn += 1
+        return true
+    }
+
+    /** 新一轮测速回来了：旧的降级作废，这次实测的结果比上次的成见靠谱。 */
+    fun clearDemoted() {
+        demoted.clear()
+    }
+
     /** 优选测完，让它顶到官方源前面。 */
     fun activatePreferred() {
         preferredActive = true
@@ -121,7 +146,9 @@ object ImageIps {
         }
         if (base.size <= 1) return base
         val offset = ((turn % base.size) + base.size) % base.size
-        return if (offset == 0) base else base.drop(offset) + base.take(offset)
+        val rotated = if (offset == 0) base else base.drop(offset) + base.take(offset)
+        // 降级过的那几台排到最后：还在池子里，只是不再抢第一位。
+        return rotated.filterNot { it in demoted } + rotated.filter { it in demoted }
     }
 
     /** 内置种子全量，给调试页看池子构成用（不参与优选排序）。 */

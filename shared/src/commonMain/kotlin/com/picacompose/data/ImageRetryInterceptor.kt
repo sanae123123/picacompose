@@ -56,8 +56,8 @@ internal class ImageRetryInterceptor : Interceptor {
                 if (first != null) return settle(chain, first, start)
                 log("reader stall ${READER_STALL_MS}ms $url")
                 NetworkLog.event("图片", "等 ${READER_STALL_MS / 1000} 秒没出图，开五路并拉")
-                // 5 秒没影先给这条线路记一笔降级：不立刻切（会重建客户端、打断这一屏），
-                // 但真到了要换线路那一步会优先挑别的线路。
+                // 5 秒没影先把正在用的这台地址降级：不立刻切（会重建客户端、打断这一屏），
+                // 下一批图自然从池子里的下一台开始。
                 LineRouter.demote()
                 raceReader(chain)?.let { return settle(chain, it, start) }
                 // 5 秒 + 30 秒还没影：多半不是单张图的事，而是这条线路 / 池子里的地址不行了。
