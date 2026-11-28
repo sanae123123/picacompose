@@ -49,6 +49,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.picacompose.data.ContentFilter
+import com.picacompose.data.SearchHistory
 import com.picacompose.data.pica
 import com.picacompose.ui.components.PicaTextField
 import com.picacompose.picaapi.model.ComicSummary
@@ -125,6 +126,7 @@ class SearchState {
         query = next
         if (next == keyword && pager != null) return
         keyword = next
+        SearchHistory.add(next)
         pager = pagerFor(next, sort)
     }
 
@@ -531,7 +533,7 @@ fun SearchContent(
     }
 }
 
-/** 还没搜时的那一块：热搜词 + 一句提示。放在列表当第一项，滚动交给外面的容器。 */
+/** 还没搜时的那一块：热搜词 + 搜索历史 + 一句提示。放在列表当第一项，滚动交给外面的容器。 */
 @Composable
 private fun HotKeywordPanel(
     state: SearchState,
@@ -551,6 +553,32 @@ private fun HotKeywordPanel(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 state.hotKeywords.forEach { word ->
+                    HotKeywordChip(text = word, onClick = { onSubmit(word) })
+                }
+            }
+            Spacer(Modifier.height(20.dp))
+        }
+        if (SearchHistory.words.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "搜索历史",
+                    style = MiuixTheme.textStyles.title4,
+                    color = colors.onBackground,
+                    modifier = Modifier.weight(1f),
+                )
+                PicaTextButton(onClick = { SearchHistory.clear() }) {
+                    Text("清空", style = MiuixTheme.textStyles.footnote1)
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                SearchHistory.words.forEach { word ->
                     HotKeywordChip(text = word, onClick = { onSubmit(word) })
                 }
             }
