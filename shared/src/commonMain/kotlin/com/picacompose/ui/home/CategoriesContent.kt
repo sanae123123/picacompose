@@ -243,7 +243,7 @@ fun CategoriesContent(
                     // 先摆着，点了暂时没动作。
                     PicaIconButton(onClick = {}) {
                         PicaGlyph(
-                            icon = PicaIcon.Eye,
+                            icon = PicaIcon.EyeOff,
                             modifier = Modifier.size(18.dp),
                             tint = MiuixTheme.colorScheme.onSurfaceSecondary,
                         )
