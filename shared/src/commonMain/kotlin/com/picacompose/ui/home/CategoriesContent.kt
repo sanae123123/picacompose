@@ -2,6 +2,8 @@ package com.picacompose.ui.home
 
 import com.picacompose.ui.components.PicaSurface
 import com.picacompose.ui.components.PicaIconButton
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
@@ -42,6 +44,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.text.style.TextOverflow
@@ -399,6 +403,7 @@ private fun SortSectionsDialog(
     val colors = MiuixTheme.colorScheme
     val pop = rememberDialogPop(onDismiss)
     val scroll = rememberScrollState()
+    val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
     val itemHeight = 48.dp
     val itemHeightPx = with(density) { itemHeight.toPx() }
@@ -451,6 +456,12 @@ private fun SortSectionsDialog(
             ) {
                 ordered.forEachIndexed { index, category ->
                     val isDragging = dragging == index
+                    // 长按拖起来的时候稍微放大一点，跟系统拖图标的手感一致。
+                    val dragScale by animateFloatAsState(
+                        targetValue = if (isDragging) 1.04f else 1f,
+                        animationSpec = tween(durationMillis = 120),
+                        label = "sectionDragScale",
+                    )
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -463,6 +474,8 @@ private fun SortSectionsDialog(
                                 } else {
                                     dragShift(dragging, targetIndex, index, itemHeightPx)
                                 }
+                                scaleX = dragScale
+                                scaleY = dragScale
                                 alpha = if (isDragging) 0.92f else 1f
                             }
                             .pointerInput(index, ordered.size) {
@@ -470,6 +483,8 @@ private fun SortSectionsDialog(
                                     onDragStart = {
                                         dragging = index
                                         dragOffset = 0f
+                                        // 长按达成的这一下给个轻震，提示已经能拖了。
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                     },
                                     onDrag = { change, amount ->
                                         change.consume()
