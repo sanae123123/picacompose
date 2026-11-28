@@ -34,6 +34,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.picacompose.data.pica
 import com.picacompose.picaapi.model.Banner
 import com.picacompose.ui.components.PicaImage
+import com.picacompose.ui.components.rememberDialogPop
 import com.picacompose.ui.components.url
 
 private const val AD_LINK_TITLE = "广告"
@@ -60,13 +61,14 @@ fun SplashAdDialog(
         loading = false
     }
 
+    val pop = rememberDialogPop(onDismiss = onDismiss)
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = pop::dismiss,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
         ),
     ) {
-        Box(Modifier.fillMaxSize().background(Color.Black)) {
+        Box(Modifier.fillMaxSize().then(pop.modifier).background(Color.Black)) {
             val current = ad
             when {
                 loading -> PicaCircularProgress(

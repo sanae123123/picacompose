@@ -358,8 +358,9 @@ fun CommentReplyDialog(
         focus.requestFocus()
     }
 
+    val pop = rememberDialogPop(onDismiss = onDismiss)
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = pop::dismiss,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
         ),
@@ -370,6 +371,7 @@ fun CommentReplyDialog(
                 color = colors.surface,
                 modifier = Modifier
                     .fillMaxWidth()
+                    .then(pop.modifier)
                     .navigationBarsPadding()
                     .imePadding(),
             ) {

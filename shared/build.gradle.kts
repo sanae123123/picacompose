@@ -39,6 +39,7 @@ kotlin {
             implementation(compose.material3)
             implementation(compose.animation)
             implementation(compose.ui)
+            implementation(libs.compose.ui.backhandler)
             implementation(compose.materialIconsExtended)
             implementation(libs.miuix.ui)
             implementation(libs.cupertino)

@@ -35,6 +35,7 @@ import com.picacompose.picaapi.ImageQuality
 import com.picacompose.picaapi.NetworkLog
 import com.picacompose.picaapi.resolveViaHttpDns
 import com.picacompose.ui.components.PicaBackdrop
+import com.picacompose.ui.components.rememberDialogPop
 import com.picacompose.ui.components.PicaGlyph
 import com.picacompose.ui.components.PicaIcon
 import com.picacompose.ui.components.PicaIconButton
@@ -88,13 +89,15 @@ fun NetworkDebugScreen(onDismiss: () -> Unit) {
         ImageIpsStatus.Phase.Off -> "已关闭"
     }
 
+    val pop = rememberDialogPop(onDismiss = onDismiss)
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = pop::dismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         Box(
             Modifier
                 .fillMaxSize()
+                .then(pop.modifier)
                 .background(colors.background),
         ) {
             PicaBackdrop()

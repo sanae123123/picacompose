@@ -39,16 +39,18 @@ fun PicaImageViewer(url: String, onDismiss: () -> Unit) {
         offset = if (next <= 1f) Offset.Zero else offset + panChange
     }
 
+    val pop = rememberDialogPop(onDismiss = onDismiss)
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = pop::dismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .fillMaxSize()
+                .then(pop.modifier)
                 .background(Color.Black)
-                .pointerInput(Unit) { detectTapGestures { onDismiss() } },
+                .pointerInput(Unit) { detectTapGestures { pop.dismiss() } },
         ) {
             AsyncImage(
                 model = url,

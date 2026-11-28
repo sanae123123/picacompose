@@ -46,6 +46,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.picacompose.data.APP_VERSION
 import com.picacompose.data.REPO_URL
 import com.picacompose.ui.components.PicaBackdrop
+import com.picacompose.ui.components.rememberDialogPop
 import com.picacompose.ui.components.PicaButton
 import com.picacompose.ui.components.PicaGlyph
 import com.picacompose.ui.components.PicaIcon
@@ -116,13 +117,15 @@ fun AboutScreen(onDismiss: () -> Unit) {
         }
     }
 
+    val pop = rememberDialogPop(onDismiss = onDismiss)
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = pop::dismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
         Box(
             Modifier
                 .fillMaxSize()
+                .then(pop.modifier)
                 .background(colors.background),
         ) {
             PicaBackdrop()
