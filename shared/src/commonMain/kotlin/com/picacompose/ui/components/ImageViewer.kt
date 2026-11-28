@@ -44,6 +44,7 @@ fun PicaImageViewer(url: String, onDismiss: () -> Unit) {
         onDismissRequest = pop::dismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
+        pop.BackGesture()
         Box(
             contentAlignment = Alignment.Center,
             modifier = Modifier

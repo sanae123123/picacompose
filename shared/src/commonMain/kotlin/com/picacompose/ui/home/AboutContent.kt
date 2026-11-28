@@ -122,6 +122,7 @@ fun AboutScreen(onDismiss: () -> Unit) {
         onDismissRequest = pop::dismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
+        pop.BackGesture()
         Box(
             Modifier
                 .fillMaxSize()

@@ -82,6 +82,7 @@ fun AnnouncementsDialog(onDismiss: () -> Unit) {
     }
 
     Dialog(onDismissRequest = pop::dismiss) {
+        pop.BackGesture()
         PicaSurface(
             shape = RoundedCornerShape(SkinTokens.cardRadius),
             color = colors.surface,

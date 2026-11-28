@@ -68,6 +68,7 @@ fun SplashAdDialog(
             usePlatformDefaultWidth = false,
         ),
     ) {
+        pop.BackGesture()
         Box(Modifier.fillMaxSize().then(pop.modifier).background(Color.Black)) {
             val current = ad
             when {

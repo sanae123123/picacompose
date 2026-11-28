@@ -365,6 +365,7 @@ fun CommentReplyDialog(
             usePlatformDefaultWidth = false,
         ),
     ) {
+        pop.BackGesture()
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
             PicaSurface(
                 shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
