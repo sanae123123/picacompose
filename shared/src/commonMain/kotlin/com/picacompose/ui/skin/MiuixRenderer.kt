@@ -40,6 +40,7 @@ import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.picacompose.ui.components.rememberDialogPop
 import com.picacompose.ui.components.vector
 import kotlinx.coroutines.launch
 import top.yukonga.miuix.kmp.basic.Button as MiuixButton
@@ -246,15 +247,21 @@ internal object MiuixRenderer : SkinRenderer {
         dismissButton: (@Composable () -> Unit)?,
     ) {
         val colors = MiuixTheme.colorScheme
+        // 弹窗进出场跟返回手势都走 DialogPop：返回手势拖到哪，弹窗就缩到哪。
+        val pop = rememberDialogPop(onDismissRequest)
         Md3AlertDialog(
-            onDismissRequest = onDismissRequest,
-            modifier = modifier,
+            onDismissRequest = pop::dismiss,
+            modifier = modifier.then(pop.modifier),
             containerColor = colors.surfaceVariant,
             titleContentColor = colors.onSurface,
             textContentColor = colors.onSurfaceSecondary,
             title = title,
             text = text,
-            confirmButton = confirmButton,
+            // 返回手势必须注册在 Dialog 内部才会排到最前面；按钮槽一定存在，借它挂一下。
+            confirmButton = {
+                pop.BackGesture()
+                confirmButton()
+            },
             dismissButton = dismissButton,
         )
     }
