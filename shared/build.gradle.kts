@@ -79,6 +79,8 @@ kotlin {
 
         androidMain.dependencies {
             implementation(libs.androidx.activity.compose)
+            // 内嵌浏览器的代理覆盖（ProxyController）：系统或 WebView 版本不够时会自己退化。
+            implementation(libs.androidx.webkit)
         }
 
         // 帮助页：resources/help/ 下的 index.html 和配图，构建时原样拷进包。

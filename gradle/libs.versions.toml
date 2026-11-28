@@ -4,6 +4,7 @@ android-compileSdk = "37"
 android-minSdk = "24"
 android-targetSdk = "37"
 androidx-activity = "1.13.0"
+androidx-webkit = "1.18.0"
 compose-multiplatform = "1.12.2"
 desugar-jdk-libs = "2.1.5"
 kotlin = "2.4.21"
@@ -18,6 +19,7 @@ cupertino = "2.3.1"
 miuix-ui = { module = "top.yukonga.miuix.kmp:miuix-ui", version.ref = "miuix" }
 cupertino = { module = "io.github.schott12521:cupertino", version.ref = "cupertino" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "androidx-activity" }
+androidx-webkit = { module = "androidx.webkit:webkit", version.ref = "androidx-webkit" }
 compose-ui-backhandler = { module = "org.jetbrains.compose.ui:ui-backhandler", version.ref = "compose-multiplatform" }
 desugar-jdk-libs = { module = "com.android.tools:desugar_jdk_libs", version.ref = "desugar-jdk-libs" }
 ktor3-client-cio = { module = "io.ktor:ktor-client-cio", version.ref = "ktor" }

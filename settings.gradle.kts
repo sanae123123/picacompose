@@ -18,6 +18,8 @@ pluginManagement {
 
 dependencyResolutionManagement {
     repositories {
+        // 离线构建时给手动放进来的少数依赖（local-maven/ 下，比如 androidx.webkit）留个口子。
+        maven { url = uri(rootDir.resolve("local-maven")) }
         google {
             mavenContent {
                 includeGroupAndSubgroups("androidx")
