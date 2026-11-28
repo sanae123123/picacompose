@@ -4,7 +4,10 @@ import androidx.webkit.ProxyConfig
 import androidx.webkit.ProxyController
 import androidx.webkit.WebViewFeature
 import com.picacompose.picaapi.ImageIps
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.net.InetSocketAddress
 import java.util.concurrent.ConcurrentHashMap
@@ -34,6 +37,8 @@ object WebViewProxy {
     private class Entry(val ips: List<String>, val expireAt: Long)
 
     private val cache = ConcurrentHashMap<String, Entry>()
+    private val probing = ConcurrentHashMap.newKeySet<String>()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val executor = Executors.newSingleThreadExecutor()
 
     private val controller: ProxyController? by lazy {
@@ -76,9 +81,22 @@ object WebViewProxy {
         if (port != 443) return emptyList()
         val now = System.currentTimeMillis()
         cache[host]?.let { if (it.expireAt > now) return it.ips }
-        val ips = probe(host)
-        cache[host] = Entry(ips, now + CACHE_TTL_MS)
-        return ips
+        // 还没结论时不拦着页面：先按系统解析连，后台补一次探测，下次打开就用上了。
+        // 探测要等 TLS 握手，快则几百毫秒、慢则等满超时——摆在连接路径上会把整页拖死。
+        probeInBackground(host)
+        return emptyList()
+    }
+
+    private fun probeInBackground(host: String) {
+        if (!probing.add(host)) return
+        scope.launch {
+            try {
+                val ips = probe(host)
+                cache[host] = Entry(ips, System.currentTimeMillis() + CACHE_TTL_MS)
+            } finally {
+                probing.remove(host)
+            }
+        }
     }
 
     private suspend fun probe(host: String): List<String> = withContext(Dispatchers.IO) {

@@ -268,10 +268,10 @@ object LocalHttpServer {
                 return
             }
             remote = upstream
-            client.openWriteChannel(autoFlush = true)
-                .writeFully("HTTP/1.1 200 Connection Established\r\n\r\n".encodeToByteArray())
-
+            // 只开一个写口：先回 200，之后它就是数据通道。
+            // 开两次会各拿一份写入缓冲，200 走 A、正文走 B，正文永远发不出去。
             val clientOut = client.openWriteChannel(autoFlush = true)
+            clientOut.writeFully("HTTP/1.1 200 Connection Established\r\n\r\n".encodeToByteArray())
             val remoteIn = upstream.openReadChannel()
             val remoteOut = upstream.openWriteChannel(autoFlush = true)
             coroutineScope {
