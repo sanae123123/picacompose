@@ -86,7 +86,7 @@ import kotlin.math.abs
 /** 从按钮长出来的整屏页面。 */
 private enum class OverlayPage {
     None, Messages, Forum, Leaderboard, Web, Comics, TagComics, Detail, Random, Reader, Search,
-    Favorites, MyComments, ReadHistory, Downloads, EditProfile,
+    Favorites, MyComments, ReadHistory, Downloads, EditProfile, GameDetail,
 }
 
 /** 详情页栈里的一层：从哪一本、以什么 key 点进来的、退出去要回哪儿。 */
@@ -121,6 +121,8 @@ private val OverlayPage.sharedKey: String
         OverlayPage.Downloads -> "downloadsCard"
         // 从「我的」右上角那颗按钮长成整页。
         OverlayPage.EditProfile -> "editProfileButton"
+        // 游戏详情的 key 跟着点的那一张卡走，这里只是兜底。
+        OverlayPage.GameDetail -> "gameDetail"
         OverlayPage.None -> "mainShell"
     }
 
@@ -322,6 +324,11 @@ fun HomeShell(
     // 详情页的 key 由开它的那个入口决定（列表行 / 首页封面 / 排行榜行各不相同），
     // 所以这里存下来，不按 id 硬拼。
     var detailKey by rememberSaveable { mutableStateOf("comicDetail") }
+
+    // 游戏详情：现在只从游戏页的卡片点进来，所以要记 id、标题和那张卡的变形 key。
+    var gameDetailId by rememberSaveable { mutableStateOf("") }
+    var gameTitle by rememberSaveable { mutableStateOf("") }
+    var gameKey by rememberSaveable { mutableStateOf("gameDetail") }
     // 详情页的状态提到这里，而且按本子缓存：从推荐进下一本、再返回上一本时，
     // 上一本的详情、章节、评论和滚动位置都还在，不用整页重来一遍。
     val detailStates = remember { mutableMapOf<String, ComicDetailState>() }
@@ -519,7 +526,7 @@ fun HomeShell(
             OverlayPage.ReadHistory -> if (!fromDetail) historyListState.scrollToItem(0)
             OverlayPage.None, OverlayPage.Leaderboard, OverlayPage.Web,
             OverlayPage.Detail, OverlayPage.Random, OverlayPage.Reader,
-            OverlayPage.EditProfile, OverlayPage.Downloads -> Unit
+            OverlayPage.EditProfile, OverlayPage.Downloads, OverlayPage.GameDetail -> Unit
         }
     }
 
@@ -758,7 +765,19 @@ fun HomeShell(
                                         },
                                     )
 
-                                    HomeTab.Game -> GamesContent(pager = gamePager, listState = gameListState)
+                                    HomeTab.Game -> GamesContent(
+                                        pager = gamePager,
+                                        listState = gameListState,
+                                        cardModifier = { key ->
+                                            with(shared) { overlayBounds(key, contentScope) }
+                                        },
+                                        onOpenGame = { game ->
+                                            gameDetailId = game.id
+                                            gameTitle = game.title
+                                            gameKey = game.id
+                                            overlayOrdinal = OverlayPage.GameDetail.ordinal
+                                        },
+                                    )
                                     HomeTab.Mine -> MineContent(
                                         profile = profile,
                                         onSignOut = onSignOut,
@@ -811,6 +830,7 @@ fun HomeShell(
                         // 分类列表、标签列表、作者列表都是整列表页，各自带一个 key 好接变形。
                         OverlayPage.Comics, OverlayPage.TagComics -> comicKey
                         OverlayPage.Detail -> detailKey
+                        OverlayPage.GameDetail -> gameKey
                         OverlayPage.Reader -> readerKey
                         else -> page.sharedKey
                     }
@@ -1054,6 +1074,12 @@ fun HomeShell(
                                         detailReturnOrdinal = OverlayPage.ReadHistory.ordinal
                                         overlayOrdinal = OverlayPage.Detail.ordinal
                                     },
+                                )
+
+                                OverlayPage.GameDetail -> GameDetailContent(
+                                    state = rememberGameDetailState(gameDetailId),
+                                    seedTitle = gameTitle,
+                                    onBack = { overlayOrdinal = OverlayPage.None.ordinal },
                                 )
 
                                 OverlayPage.Random -> RandomComicsContent(

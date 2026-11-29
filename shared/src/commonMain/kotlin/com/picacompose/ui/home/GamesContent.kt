@@ -1,6 +1,7 @@
 package com.picacompose.ui.home
 
 import com.picacompose.ui.components.PicaSurface
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -36,6 +37,9 @@ import kotlinx.coroutines.launch
 fun GamesContent(
     pager: Pager<GameSummary>,
     listState: LazyStaggeredGridState = rememberLazyStaggeredGridState(),
+    onOpenGame: (GameSummary) -> Unit = {},
+    /** 游戏卡的变形源 key，点开时从这一格长成详情页。 */
+    cardModifier: @Composable (String) -> Modifier = { Modifier },
 ) {
     val scope = rememberCoroutineScope()
 
@@ -75,7 +79,12 @@ fun GamesContent(
             }
         }
         items(count = pager.items.size, key = { pager.items[it].id }) { index ->
-            GameCard(pager.items[index])
+            val game = pager.items[index]
+            GameCard(
+                game = game,
+                modifier = cardModifier(game.id),
+                onClick = { onOpenGame(game) },
+            )
         }
         if (pager.items.isNotEmpty()) {
             item(span = StaggeredGridItemSpan.FullLine) {
@@ -92,12 +101,12 @@ fun GamesContent(
 
 /** 瀑布流里的一张游戏卡：封面 + 标题 + 小字 publisher。 */
 @Composable
-private fun GameCard(game: GameSummary) {
+private fun GameCard(game: GameSummary, modifier: Modifier, onClick: () -> Unit) {
     val colors = MiuixTheme.colorScheme
     PicaSurface(
         shape = RoundedCornerShape(SkinTokens.rowRadius),
         color = colors.surface,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().clickable(onClick = onClick),
     ) {
         Column {
             PicaImage(

@@ -59,6 +59,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.picacompose.data.pica
 import com.picacompose.ui.components.PicaTextField
 import com.picacompose.picaapi.model.Comment
+import com.picacompose.picaapi.model.CommentListData
 import com.picacompose.picaapi.model.UserBasic
 import com.picacompose.ui.components.PicaGlyph
 import com.picacompose.ui.components.PicaIcon
@@ -87,7 +88,14 @@ const val FORUM_COMIC_ID = "5822a6e3ad7ede654696e482"
  * 置顶的每次拉第一页时更新，翻到第几页它们都还在最上面。
  */
 @Stable
-class CommentFeed(comicId: String) {
+class CommentFeed(
+    comicId: String,
+    /**
+     * 换一套接口拉评论。游戏详情页的评论挂在 `games/{id}/comments` 上，结构一样，
+     * 但 id 语义和漫画不是一套，所以不传就还按漫画走。
+     */
+    private val loadPage: (suspend (page: Int) -> CommentListData)? = null,
+) {
     var topComments by mutableStateOf<List<Comment>>(emptyList())
         private set
 
@@ -110,7 +118,7 @@ class CommentFeed(comicId: String) {
 
     val pager: Pager<Comment> = Pager(
         load = { page ->
-            val data = pica.comments.list(comicId, page)
+            val data = loadPage?.invoke(page) ?: pica.comments.list(comicId, page)
             // 置顶跟着第一页走，翻页不重复拉。
             if (page == 1) topComments = data.topComments
             data.comments
@@ -121,7 +129,10 @@ class CommentFeed(comicId: String) {
 
 /** 按漫画 id 建一份评论区状态；留言板传 [FORUM_COMIC_ID]。 */
 @Composable
-fun rememberCommentFeed(comicId: String): CommentFeed = remember(comicId) { CommentFeed(comicId) }
+fun rememberCommentFeed(
+    comicId: String,
+    loadPage: (suspend (page: Int) -> CommentListData)? = null,
+): CommentFeed = remember(comicId) { CommentFeed(comicId, loadPage) }
 
 /**
  * 进评论区时拉数据：第一次进来拉第一页，之后再进来重拉一遍并替换内容。
