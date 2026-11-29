@@ -64,13 +64,19 @@ class MetaApi internal constructor(private val client: PicaClient) {
         serializer = PicaAppsData.serializer(),
     ).apps
 
-    /** `GET announcements`，公告（分页）。 */
-    suspend fun announcements(page: Int = 1): Paged<Announcement> = client.call(
-        method = HttpMethod.Get,
-        path = "announcements",
-        query = mapOf("page" to page.toString()),
-        serializer = AnnouncementsData.serializer(),
-    ).announcements
+    /**
+     * `GET announcements`，公告（分页）。
+     *
+     * `platform` 官方是硬编码传 `android` 不带分支，这里跟着传；每页条数由服务端 `limit`
+     * 决定，客户端不传。翻页判据是 `page < pages`，见 [com.picacompose.picaapi.model.Paged]。
+     */
+    suspend fun announcements(page: Int = 1, platform: String = "android"): Paged<Announcement> =
+        client.call(
+            method = HttpMethod.Get,
+            path = "announcements",
+            query = mapOf("platform" to platform, "page" to page.toString()),
+            serializer = AnnouncementsData.serializer(),
+        ).announcements
 
     /** `GET applications?platform=android`，版本更新记录。 */
     suspend fun applications(page: Int = 1, platform: String = "android"): Paged<ApplicationDoc> =

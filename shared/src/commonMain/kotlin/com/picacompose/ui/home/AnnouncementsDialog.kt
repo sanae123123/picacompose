@@ -4,6 +4,7 @@ import com.picacompose.ui.components.PicaSurface
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -25,9 +27,11 @@ import top.yukonga.miuix.kmp.basic.Text
 import com.picacompose.ui.components.PicaTextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,6 +54,7 @@ import com.picacompose.ui.components.PicaImage
 import com.picacompose.ui.components.PicaImageViewer
 import com.picacompose.ui.components.rememberDialogPop
 import com.picacompose.ui.components.url
+import kotlinx.coroutines.launch
 
 /** 正文里的链接，抓出来单独标成可点的。 */
 private val urlPattern = Regex("""https?://[^\s"'<>，。、）】]+""")
@@ -70,15 +75,43 @@ fun AnnouncementsDialog(onDismiss: () -> Unit) {
     var showList by remember { mutableStateOf(false) }
     // 点公告首图放大看。
     var viewing by remember { mutableStateOf<String?>(null) }
+    // 翻页用：已拉到的页码、服务端报的总页数、是否正在接下一页、上一页失败的提示。
+    var loadedPage by remember { mutableStateOf(0) }
+    var totalPages by remember { mutableStateOf(0) }
+    var loadingMore by remember { mutableStateOf(false) }
+    var moreError by remember { mutableStateOf<String?>(null) }
     val scrollState = rememberScrollState()
+    val scope = rememberCoroutineScope()
 
     // 换一条公告就回到最顶上。
     LaunchedEffect(index) { scrollState.scrollTo(0) }
 
     LaunchedEffect(Unit) {
-        catchingLoad { pica.meta.announcements(page = 1).docs }
-            .onSuccess { announcements = it }
+        catchingLoad { pica.meta.announcements(page = 1) }
+            .onSuccess {
+                announcements = it.docs
+                loadedPage = it.page
+                totalPages = it.pages
+            }
             .onFailure { error = it.message ?: "公告没拉到" }
+    }
+
+    // 接下一页：只有 page < pages 才还有。服务端分页偶尔把同一条再给一次，按 _id 去重。
+    val loadMore: () -> Unit = {
+        if (!loadingMore && loadedPage < totalPages) {
+            loadingMore = true
+            moreError = null
+            scope.launch {
+                catchingLoad { pica.meta.announcements(page = loadedPage + 1) }
+                    .onSuccess { next ->
+                        announcements = (announcements.orEmpty() + next.docs).distinctBy { it.id }
+                        loadedPage = next.page
+                        totalPages = next.pages
+                    }
+                    .onFailure { moreError = it.message ?: "这一页没拉到" }
+                loadingMore = false
+            }
+        }
     }
 
     Dialog(onDismissRequest = pop::dismiss) {
@@ -123,10 +156,15 @@ fun AnnouncementsDialog(onDismiss: () -> Unit) {
                 showList -> AnnouncementList(
                     items = list,
                     current = index,
+                    hasMore = loadedPage < totalPages,
+                    loadingMore = loadingMore,
+                    moreError = moreError,
                     onPick = {
                         index = it
                         showList = false
                     },
+                    onLoadMore = loadMore,
+                    onRetryMore = loadMore,
                     onClose = { showList = false },
                 )
 
@@ -184,10 +222,25 @@ fun AnnouncementsDialog(onDismiss: () -> Unit) {
 private fun AnnouncementList(
     items: List<Announcement>,
     current: Int,
+    hasMore: Boolean,
+    loadingMore: Boolean,
+    moreError: String?,
     onPick: (Int) -> Unit,
+    onLoadMore: () -> Unit,
+    onRetryMore: () -> Unit,
     onClose: () -> Unit,
 ) {
     val colors = MiuixTheme.colorScheme
+    val listState = rememberLazyListState()
+    // 滚到倒数第二条就预取，等真到底再拉中间会空一段。
+    // 上页失败后不再自动重试，交给下面的「重试」按钮，否则会一直循环打。
+    val shouldLoad by remember {
+        derivedStateOf {
+            if (!hasMore || loadingMore || moreError != null) false
+            else (listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= items.size - 2
+        }
+    }
+    LaunchedEffect(shouldLoad) { if (shouldLoad) onLoadMore() }
     Column {
         Text(
             text = "公告列表",
@@ -195,7 +248,7 @@ private fun AnnouncementList(
             color = colors.onSurface,
             modifier = Modifier.padding(start = 22.dp, end = 22.dp, top = 20.dp, bottom = 6.dp),
         )
-        LazyColumn(modifier = Modifier.heightIn(max = 420.dp)) {
+        LazyColumn(state = listState, modifier = Modifier.heightIn(max = 420.dp)) {
             itemsIndexed(items) { i, item ->
                 Row(
                     modifier = Modifier
@@ -226,6 +279,32 @@ private fun AnnouncementList(
                             color = colors.onSurfaceSecondary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+            item(key = "footer") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 22.dp, vertical = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    when {
+                        moreError != null -> PicaTextButton(onClick = onRetryMore) {
+                            Text("没拉到，点这里重试")
+                        }
+
+                        loadingMore -> Text(
+                            text = "正在加载…",
+                            style = MiuixTheme.textStyles.footnote1,
+                            color = colors.onSurfaceSecondary,
+                        )
+
+                        !hasMore && items.size > 1 -> Text(
+                            text = "没有更多了",
+                            style = MiuixTheme.textStyles.footnote1,
+                            color = colors.onSurfaceSecondary,
                         )
                     }
                 }
