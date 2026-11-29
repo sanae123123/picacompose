@@ -898,19 +898,12 @@ private fun CustomCategoryEditor(
                             singleLine = true,
                             modifier = Modifier.weight(1f),
                         )
-                        // 设过筛选的词打个勾，不然看不出这条带条件。
-                        if (query.hasFilter) {
-                            PicaGlyph(
-                                icon = PicaIcon.Check,
-                                modifier = Modifier.size(14.dp),
-                                tint = colors.primary,
-                            )
-                        }
+                        // 设过筛选的用主题色标出来。
                         PicaIconButton(onClick = { filterIndex = index }) {
                             PicaGlyph(
                                 icon = PicaIcon.Filter,
                                 modifier = Modifier.size(16.dp),
-                                tint = colors.onSurfaceSecondary,
+                                tint = if (query.hasFilter) colors.primary else colors.onSurfaceSecondary,
                             )
                         }
                         PicaIconButton(onClick = {
