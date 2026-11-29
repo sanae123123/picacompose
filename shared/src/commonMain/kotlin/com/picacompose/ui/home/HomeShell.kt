@@ -676,6 +676,11 @@ fun HomeShell(
                                             searchState.requestFocus()
                                             overlayOrdinal = OverlayPage.Search.ordinal
                                         },
+                                        // 自定义分类：直接把存的词填进去搜，不再弹键盘让人手输。
+                                        onOpenSearchWith = { word ->
+                                            searchState.submit(word)
+                                            overlayOrdinal = OverlayPage.Search.ordinal
+                                        },
                                         onOpenGames = {
                                             overlayOrdinal = OverlayPage.None.ordinal
                                             scope.launch {

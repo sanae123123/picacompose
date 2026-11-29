@@ -5,10 +5,12 @@ import com.picacompose.ui.components.PicaIconButton
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -53,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.picacompose.data.HiddenSections
 import com.picacompose.data.CustomCategories
+import com.picacompose.data.CustomCategory
 import com.picacompose.data.SectionOrder
 import com.picacompose.data.pica
 import com.picacompose.picaapi.model.Category
@@ -84,6 +87,25 @@ internal fun categoryTileKey(category: Category): String {
     val unique = category.id.ifBlank { category.title }
     return "categoryWeb-$unique"
 }
+
+/** 自定义分类在列表里的 id 前缀：靠它把「自己加的」和服务端下发的分开。 */
+private const val CUSTOM_CATEGORY_PREFIX = "custom:"
+
+private fun isCustomCategoryId(id: String): Boolean = id.startsWith(CUSTOM_CATEGORY_PREFIX)
+
+/**
+ * 把一条自定义分类伪装成 [Category]，好跟服务端分区共用一个卡片和网格。
+ *
+ * 名字当标题、搜索词当描述；没有服务端下发的那张缩略图，封面那块交给调用方自己画。
+ */
+private fun CustomCategory.asCategory(): Category = Category(
+    id = CUSTOM_CATEGORY_PREFIX + name,
+    title = name,
+    description = query.ifBlank { null },
+    thumb = null,
+    isWeb = false,
+    link = null,
+)
 
 /**
  * 广告页域名的兜底值。
@@ -187,7 +209,10 @@ fun CategoriesContent(
     onOpenSearch: () -> Unit = {},
     /** 顶栏搜索按钮的变形源：点下去从这颗按钮长成整页搜索。 */
     searchButtonModifier: Modifier = Modifier,
+    /** 自定义分类卡点开：带着它存的搜索词直接进搜索页。 */
+    onOpenSearchWith: (String) -> Unit = {},
 ) {
+    val colors = MiuixTheme.colorScheme
     val scope = rememberCoroutineScope()
     // 「隐藏分区」面板开着没有。
     var showHiddenPanel by remember { mutableStateOf(false) }
@@ -294,38 +319,70 @@ fun CategoriesContent(
             )
             Spacer(Modifier.height(12.dp))
         }
-        // 勾了「隐藏分区」的那几个不摆出来；勾选状态一变就重算，顺序按拖动留下的记录。
-        val list = state.categories
+        // 自定义分类排在最前面，跟服务端下发的分区共用一个网格。
+        val customItems = CustomCategories.items
+        val serverList = state.categories
             ?.filterNot { HiddenSections.isHidden(HiddenSections.keyOf(it)) }
             ?.let { shown -> SectionOrder.apply(shown) { category -> HiddenSections.keyOf(category) } }
         when {
             state.error != null -> item { FailedBlock(state.error.orEmpty()) { scope.launch { state.load() } } }
-            list == null -> item { LoadingBlock("正在拉分类…") }
-            list.isEmpty() -> item { EmptyBlock("接口没返回分类") }
+            serverList == null -> item { LoadingBlock("正在拉分类…") }
             else -> {
-                val rows = list.chunked(2)
-                items(rows.size) { index ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        rows[index].forEach { category ->
-                            CategoryCard(
-                                category = category,
-                                onClick = {
-                                    val link = category.link
-                                    if (category.isWeb && !link.isNullOrBlank()) {
-                                        onOpenWeb(category)
+                val list = customItems.map { it.asCategory() } + serverList
+                if (list.isEmpty()) {
+                    item { EmptyBlock("接口没返回分类") }
+                } else {
+                    val rows = list.chunked(2)
+                    items(rows.size) { index ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            rows[index].forEach { category ->
+                                val isCustom = isCustomCategoryId(category.id)
+                                CategoryCard(
+                                    category = category,
+                                    onClick = {
+                                        if (isCustom) {
+                                            // 自定义分类的笔画页只是自己画的，真正要点的是它存的关键词。
+                                            customItems
+                                                .firstOrNull { it.name == category.title }
+                                                ?.let { onOpenSearchWith(it.query.ifBlank { it.name }) }
+                                        } else {
+                                            val link = category.link
+                                            if (category.isWeb && !link.isNullOrBlank()) {
+                                                onOpenWeb(category)
+                                            } else {
+                                                onOpenCategory(category)
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .then(if (isCustom) Modifier else categoryTileModifier(category)),
+                                    artContent = if (isCustom) {
+                                        {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .aspectRatio(4f / 3f)
+                                                    .background(colors.surfaceVariant),
+                                                contentAlignment = Alignment.Center,
+                                            ) {
+                                                Text(
+                                                    text = category.title.take(1),
+                                                    style = MiuixTheme.textStyles.title4,
+                                                    color = colors.onSurfaceSecondary,
+                                                )
+                                            }
+                                        }
                                     } else {
-                                        onOpenCategory(category)
-                                    }
-                                },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .then(categoryTileModifier(category)),
-                            )
+                                        null
+                                    },
+                                )
+                            }
+                            if (rows[index].size == 1) Spacer(Modifier.weight(1f))
                         }
-                        if (rows[index].size == 1) Spacer(Modifier.weight(1f))
                     }
                 }
             }
@@ -628,6 +685,8 @@ private fun CategoryCard(
     category: Category,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    /** 自己画的封面：没有服务端下发图片的自定义分类用它，不传就还走原来的缩略图。 */
+    artContent: (@Composable () -> Unit)? = null,
 ) {
     val colors = MiuixTheme.colorScheme
     PicaSurface(
@@ -636,13 +695,17 @@ private fun CategoryCard(
         modifier = modifier,
     ) {
         Column(modifier = Modifier.clickable(onClick = onClick)) {
-            PicaImage(
-                url = category.thumb.url(),
-                contentDescription = category.title,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(4f / 3f),
-            )
+            if (artContent != null) {
+                artContent()
+            } else {
+                PicaImage(
+                    url = category.thumb.url(),
+                    contentDescription = category.title,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .aspectRatio(4f / 3f),
+                )
+            }
             Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
                 Text(
                     text = category.title,
