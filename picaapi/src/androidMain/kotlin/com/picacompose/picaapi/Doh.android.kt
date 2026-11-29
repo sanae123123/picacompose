@@ -45,7 +45,10 @@ private class DohDns(pinnedIps: List<String>) : Dns {
     override fun lookup(hostname: String): List<InetAddress> {
         // 接口域名也在 Cloudflare 后面，所以图片那套 IP 池同样管用：
         // 优选出来的地址排前面，钉住的线路 IP（`/init` 下发那份）跟着兜底。
-        if (pinned.isNotEmpty() && hostname.equals(API_HOST, ignoreCase = true)) {
+        //
+        // 不能要求 pinned 非空：优选池是自己测出来的，比 `/init` 下发那份更贴当前网络，
+        // 没有下发地址的时候就该直接用池子 —— 不然一断供，接口又退回系统解析了。
+        if (hostname.equals(API_HOST, ignoreCase = true)) {
             val pooled = ImageIps.ordered().mapNotNull(::address)
             // 首页一次会并发好几个接口请求（列表 + 首页轮播 + 通知），这里同样轮着用几台。
             val spread = minOf(pooled.size, API_SPREAD_IPS)

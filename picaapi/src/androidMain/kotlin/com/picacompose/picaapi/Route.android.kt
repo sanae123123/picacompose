@@ -29,7 +29,8 @@ actual fun systemEngine(): HttpClientEngine? = OkHttp.create {
 }
 
 actual suspend fun pinnedEngine(ips: List<String>): HttpClientEngine? {
-    if (ips.isEmpty()) return null
+    // 优选池有货就能建：池子是本地实测出来的，不依赖 `/init` 下发地址。
+    if (ips.isEmpty() && ImageIps.ordered().isEmpty()) return null
     return OkHttp.create {
         config {
             dispatcher(unlimitedDispatcher())
