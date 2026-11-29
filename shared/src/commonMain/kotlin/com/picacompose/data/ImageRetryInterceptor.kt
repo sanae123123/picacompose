@@ -14,9 +14,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
@@ -120,12 +118,13 @@ internal class ImageRetryInterceptor : Interceptor {
         // 路数按池子里「没被降级」的台数收：刚有一屏图卡过、前十台被推走八台的时候，
         // 还硬开十路就等于让八路去打必定超时的地址。
         val copies = minOf(READER_RACE_COPIES, ImageIps.liveCount().coerceAtLeast(1))
-        // 全局只放几张图同时竞速：一屏十来张图各开十路，就是一百多条连接同时打同一个图床，
-        // 结果往往是被边缘限流、十路全部快速失败 —— 越急越出不来。
+        // 不加全局限流。试过一版 `Semaphore(3)`，结果比不限流还糟得多：一屏二十几张图
+        // 只有三张能进竞速，其余全在闸口排队，一张本身九秒的图排到二十几秒才轮到，
+        // 一屏下来串成两三分钟。限流挡掉的那点并发压力，远不如排队带来的线性延迟。
         val jobs = List(copies) {
             launch {
                 val outcome = runCatching {
-                    raceSlots.withPermit { chain.withRequest(chain.request).proceed() }
+                    chain.withRequest(chain.request).proceed()
                 }
                 outcome.exceptionOrNull()?.let { log("race fail ${chain.size} ${it.describe()}") }
                 // null = 这一路没拿到图（连不上、超时、被取消都算），交给下面统一数。
@@ -212,11 +211,17 @@ internal class ImageRetryInterceptor : Interceptor {
         /** 列表那些图挂多久算「卡住」：超了就换路重拉。 */
         const val STALL_WINDOW_MS = 9_000L
 
-        /** 阅读器的图等多久就开始十路并发。 */
-        const val READER_STALL_MS = 5_000L
+        /** 阅读器的图等多久就开始十路并发。三秒：一条能用的连接通常一秒内就回首字节。 */
+        const val READER_STALL_MS = 3_000L
 
-        /** 十路并发再等这么久还没赢（加起来 35 秒），就当这条线路有问题，换线并让后台重测。 */
-        const val READER_RACE_WINDOW_MS = 30_000L
+        /**
+         * 十路并发最多等这么久（三秒判定加八秒，共十一秒）。
+         *
+         * 原来是三十秒：等满三十秒再加前面五秒，单张图要挂三十五秒才换线路，一屏图叠起来
+         * 就是分钟级。十路里只要有一台地址是通的，一秒内就该回首字节；八秒还不回来，
+         * 说明这十台都不行，继续等只是让用户干看。
+         */
+        const val READER_RACE_WINDOW_MS = 8_000L
 
         /** 并发几路：铺到地址池轮换的前几台机器上，和 `ImageDns` 的 `SPREAD_IPS` 对齐。 */
         const val READER_RACE_COPIES = 10
@@ -281,17 +286,6 @@ internal fun alternateImageUrls(url: String): List<String> {
 private fun log(message: String) {
     picaLog("PicaImage", message)
 }
-
-/**
- * 同时允许几张图在竞速。
- *
- * 一屏图是并发拉的，每张卡住的都会各开十路。十来张一起卡就是一百多条连接同时打同一个
- * 图床域名 —— 边缘多半直接限流，十路全部快速失败，然后判定「整条线路不行」去换线，
- * 换完还是同样的打法，越换越糟。限成三张，剩下的排队，总并发压在三十条以内。
- */
-private val raceSlots = Semaphore(RACE_SLOTS)
-
-private const val RACE_SLOTS = 3
 
 /** 异常压成一行：类名 + 消息，够分辨「连不上 / 超时 / 被取消」就行。 */
 private fun Throwable.describe(): String {

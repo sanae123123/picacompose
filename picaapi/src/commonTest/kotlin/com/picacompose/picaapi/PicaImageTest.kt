@@ -44,18 +44,45 @@ class PicaImageTest {
     }
 
     @Test
-    fun `配置了 imageServer 时优先用它`() {
+    fun `接口给的 fileServer 优先于配置的 imageServer`() {
+        // 同一张 191 KB 的页图实测：官方图床三秒出头，`imageServer` 那台第三方反代要二十秒。
         assertEquals(
-            "https://img.example.com/static/old.jpg",
+            "https://storage1.picacomic.com/static/old.jpg",
             PicaImage.url(thumb("https://storage1.picacomic.com", "old.jpg"), "https://img.example.com/static"),
+        )
+        assertEquals(
+            "https://storage1.picacomic.com/static/old.jpg",
+            PicaImage.url(thumb("https://storage1.picacomic.com", "old.jpg"), "https://img.example.com"),
         )
     }
 
     @Test
-    fun `imageServer 是裸域名时同样补 static`() {
+    fun `没有 fileServer 时退回 imageServer`() {
         assertEquals(
             "https://img.example.com/static/old.jpg",
-            PicaImage.url(thumb("https://storage1.picacomic.com", "old.jpg"), "https://img.example.com"),
+            PicaImage.url(thumb("", "old.jpg"), "https://img.example.com"),
+        )
+    }
+
+    @Test
+    fun `转码图直接拼到终点域名，跳过 301`() {
+        // `tobeimg` 挂在哪个图床下都会 301 到 `img.picacomic.com`，直拼省一次往返。
+        val token = "n0HlurvRBjT8aybDxJTacUv-uDxnmk8ylbwl4y1Dj1E/rs:fit:800:800:0/g:ce/abc.jpg"
+        assertEquals(
+            "https://img.picacomic.com/$token",
+            PicaImage.url(thumb("https://storage1.picacomic.com", "tobeimg/$token")),
+        )
+        assertEquals(
+            "https://img.picacomic.com/$token",
+            PicaImage.url(thumb("https://s3.picacomic.com", "tobeimg/$token")),
+        )
+    }
+
+    @Test
+    fun `跳板 s3 上的原始静态文件直拼到终点`() {
+        assertEquals(
+            "https://storage-b.picacomic.com/static/abc.jpg",
+            PicaImage.url(thumb("https://s3.picacomic.com", "tobs/abc.jpg")),
         )
     }
 
