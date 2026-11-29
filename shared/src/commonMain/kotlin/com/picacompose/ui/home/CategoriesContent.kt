@@ -108,6 +108,15 @@ private fun CustomCategory.asCategory(): Category = Category(
 )
 
 /**
+ * 自定义分类 + 服务端下发的分区，拼成一整列。
+ *
+ * 隐藏面板、排序面板、网格都拿这一列干活，key 还是 [HiddenSections.keyOf]，
+ * 所以「自己加的」和「服务端给的」在里面一视同仁。
+ */
+private fun mergedCategories(server: List<Category>): List<Category> =
+    CustomCategories.items.map { it.asCategory() } + server
+
+/**
  * 广告页域名的兜底值。
  *
  * 原版客户端里写死的是 `http://pica-juicy.picacomic.com`（`KEY_AD_URL_BASE` 的默认值），
@@ -319,20 +328,20 @@ fun CategoriesContent(
             )
             Spacer(Modifier.height(12.dp))
         }
-        // 自定义分类排在最前面，跟服务端下发的分区共用一个网格。
-        val customItems = CustomCategories.items
-        val serverList = state.categories
-            ?.filterNot { HiddenSections.isHidden(HiddenSections.keyOf(it)) }
-            ?.let { shown -> SectionOrder.apply(shown) { category -> HiddenSections.keyOf(category) } }
+        // 自定义分类跟服务端分区拼成一整列：隐藏、排序、网格都按这一列算。
+        val allList = state.categories?.let { server ->
+            mergedCategories(server)
+                .filterNot { HiddenSections.isHidden(HiddenSections.keyOf(it)) }
+                .let { shown -> SectionOrder.apply(shown) { category -> HiddenSections.keyOf(category) } }
+        }
         when {
             state.error != null -> item { FailedBlock(state.error.orEmpty()) { scope.launch { state.load() } } }
-            serverList == null -> item { LoadingBlock("正在拉分类…") }
+            allList == null -> item { LoadingBlock("正在拉分类…") }
             else -> {
-                val list = customItems.map { it.asCategory() } + serverList
-                if (list.isEmpty()) {
+                if (allList.isEmpty()) {
                     item { EmptyBlock("接口没返回分类") }
                 } else {
-                    val rows = list.chunked(2)
+                    val rows = allList.chunked(2)
                     items(rows.size) { index ->
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
@@ -345,7 +354,7 @@ fun CategoriesContent(
                                     onClick = {
                                         if (isCustom) {
                                             // 自定义分类的笔画页只是自己画的，真正要点的是它存的关键词。
-                                            customItems
+                                            CustomCategories.items
                                                 .firstOrNull { it.name == category.title }
                                                 ?.let { onOpenSearchWith(it.query.ifBlank { it.name }) }
                                         } else {
@@ -391,14 +400,14 @@ fun CategoriesContent(
 
     if (showHiddenPanel) {
         HiddenSectionsDialog(
-            categories = state.categories.orEmpty(),
+            categories = mergedCategories(state.categories.orEmpty()),
             onDismiss = { showHiddenPanel = false },
         )
     }
 
     if (showSortPanel) {
         SortSectionsDialog(
-            categories = state.categories.orEmpty(),
+            categories = mergedCategories(state.categories.orEmpty()),
             onDismiss = { showSortPanel = false },
         )
     }
