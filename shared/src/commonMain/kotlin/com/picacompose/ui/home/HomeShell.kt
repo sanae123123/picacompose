@@ -469,10 +469,12 @@ fun HomeShell(
         if (overlay == OverlayPage.None) noticeUnread.refresh()
     }
     // 放这里让页面切走再回来时保留已加载的分页和滚动位置。
-    val gamePager = remember {
+    // 开关切了要重建：游戏没有标签，无 H 模式开着时按 adult 标筛掉 18+ 的那批。
+    val gamePager = remember(ContentFilter.version) {
         Pager(
             load = { page -> pica.games.list(page = page) },
             itemKey = { it.id },
+            filter = { ContentFilter.allowsGame(it) },
         )
     }
     val gameListState = rememberLazyStaggeredGridState()

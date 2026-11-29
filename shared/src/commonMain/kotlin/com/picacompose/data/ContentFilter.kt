@@ -2,6 +2,7 @@ package com.picacompose.data
 
 import androidx.compose.runtime.mutableIntStateOf
 import com.picacompose.picaapi.model.ComicSummary
+import com.picacompose.picaapi.model.GameSummary
 
 /**
  * 内容过滤：只看标了「无 H」的作品。
@@ -56,6 +57,14 @@ object ContentFilter {
     /** 这一本能不能出现在列表里：开关关着全放行，开着就要求带无 H 标记、且不是 AI 作画。 */
     fun allows(comic: ComicSummary): Boolean =
         (!enabled || comic.isMarkedNoH()) && (!hideAi || !comic.isAiMade())
+
+    /**
+     * 游戏能不能出现在列表里。
+     *
+     * 游戏没有标签，只有一个 `adult` 布尔（官方的「18+」标），所以无 H 模式开着时
+     * 直接按它筛；「不看 AI」跟游戏无关，不参与。
+     */
+    fun allowsGame(game: GameSummary): Boolean = !enabled || !game.adult
 
     private const val KEY_ENABLED = "filter.noHOnly"
     private const val KEY_HIDE_AI = "filter.hideAi"

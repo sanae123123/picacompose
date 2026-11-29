@@ -1,5 +1,12 @@
 package com.picacompose.ui.home
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,12 +37,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.picacompose.data.pica
 import com.picacompose.picaapi.model.GameDetail
 import com.picacompose.ui.components.PicaButton
+import com.picacompose.ui.components.PicaCircularProgress
 import com.picacompose.ui.components.PicaGlyph
 import com.picacompose.ui.components.PicaIcon
 import com.picacompose.ui.components.PicaIconButton
@@ -63,7 +73,7 @@ class GameDetailState(val gameId: String) {
         private set
     var error by mutableStateOf<String?>(null)
         private set
-    var loading by mutableStateOf(false)
+    var loading by mutableStateOf(true)
         private set
 
     /** 点赞先动本地再发请求，网络慢的时候按钮不会卡住不响应。 */
@@ -135,10 +145,14 @@ fun GameDetailContent(
     var replyTarget by remember { mutableStateOf<CommentReplyTarget?>(null) }
 
     LaunchedEffect(state) { if (state.detail == null) state.load() }
-    CommentAutoRefresh(state.commentFeed.pager)
-    CommentLoadMore(listState, state.commentFeed.pager)
 
     val game = state.detail
+
+    // 评论等详情回来再动：不然骨架屏还在的时候，底下先跳出一片「还没有人聊这个游戏」。
+    if (game != null) {
+        CommentAutoRefresh(state.commentFeed.pager)
+        CommentLoadMore(listState, state.commentFeed.pager)
+    }
 
     Column(modifier.fillMaxSize().imePadding()) {
         PageScaffold(
@@ -161,6 +175,15 @@ fun GameDetailContent(
                     PageHeader(
                         title = game?.title ?: seedTitle.orEmpty().ifBlank { "游戏" },
                     )
+                    // 已经有内容、又在重新拉的时候，右上角转个小圈；首次加载走骨架屏，不重复转。
+                    if (state.loading && game != null) {
+                        PicaCircularProgress(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = colors.primary,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                    }
                 }
             },
         ) {
@@ -171,7 +194,7 @@ fun GameDetailContent(
                     }
                 }
 
-                game == null -> item { LoadingBlock() }
+                game == null -> item { GameDetailSkeleton() }
 
                 else -> {
                     item { GameHero(game, state, onOpenShot = { viewer = it }) }
@@ -196,18 +219,19 @@ fun GameDetailContent(
                             onOpen = openBrowser,
                         )
                     }
+
+                    // 评论接在资料后面。详情没回来之前整块不出，免得骨架屏底下先闪一句「还没有人聊」。
+                    commentItems(
+                        pager = state.commentFeed.pager,
+                        onRetry = { scope.launch { state.commentFeed.pager.retry() } },
+                        onReply = { replyTarget = it },
+                        topComments = state.commentFeed.topComments,
+                        emptyText = "还没有人聊这个游戏",
+                        repliedRootId = state.commentFeed.repliedRootId,
+                        repliedTick = state.commentFeed.repliedTick,
+                    )
                 }
             }
-
-            commentItems(
-                pager = state.commentFeed.pager,
-                onRetry = { scope.launch { state.commentFeed.pager.retry() } },
-                onReply = { replyTarget = it },
-                topComments = state.commentFeed.topComments,
-                emptyText = "还没有人聊这个游戏",
-                repliedRootId = state.commentFeed.repliedRootId,
-                repliedTick = state.commentFeed.repliedTick,
-            )
         }
 
         CommentComposer(
@@ -230,6 +254,81 @@ fun GameDetailContent(
             onReplied = { state.commentFeed.notifyReplied(target.root.id) },
         )
     }
+}
+
+/**
+ * 骨架屏：形状照着 [GameHero] 和截图条摆，灰块来回呼吸。
+ *
+ * 详情接口就一次往返，慢的时候也就一两秒；有骨架至少能看出「在拉」，而不是
+ * 「这个游戏没内容」。数据到位后整块换掉，不留过渡，免得内容往上跳一下。
+ */
+@Composable
+private fun GameDetailSkeleton() {
+    val colors = MiuixTheme.colorScheme
+    val transition = rememberInfiniteTransition(label = "game-detail-skeleton")
+    val alpha by transition.animateFloat(
+        initialValue = 0.28f,
+        targetValue = 0.66f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 900, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "game-detail-skeleton-alpha",
+    )
+    val tint = colors.surfaceVariant.copy(alpha = alpha)
+
+    Column(Modifier.fillMaxWidth()) {
+        PicaSurface(
+            shape = RoundedCornerShape(SkinTokens.cardRadius),
+            color = colors.surface,
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(Modifier.fillMaxWidth().padding(16.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    SkeletonBar(84.dp, 84.dp, SkinTokens.rowRadius, tint)
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f)) {
+                        SkeletonBar(180.dp, 18.dp, 8.dp, tint)
+                        Spacer(Modifier.height(8.dp))
+                        SkeletonBar(96.dp, 12.dp, 8.dp, tint)
+                        Spacer(Modifier.height(6.dp))
+                        SkeletonBar(56.dp, 12.dp, 8.dp, tint)
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SkeletonBar(48.dp, 22.dp, SkinTokens.chipRadius, tint)
+                    SkeletonBar(48.dp, 22.dp, SkinTokens.chipRadius, tint)
+                    SkeletonBar(40.dp, 22.dp, SkinTokens.chipRadius, tint)
+                }
+                Spacer(Modifier.height(16.dp))
+                SkeletonBar(200.dp, 12.dp, 8.dp, tint)
+                Spacer(Modifier.height(16.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    SkeletonBar(88.dp, 36.dp, 999.dp, tint)
+                    SkeletonBar(72.dp, 36.dp, 999.dp, tint)
+                }
+            }
+        }
+
+        Spacer(Modifier.height(18.dp))
+        SkeletonBar(40.dp, 16.dp, 8.dp, tint)
+        Spacer(Modifier.height(10.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            repeat(3) { SkeletonBar(150.dp, 266.dp, SkinTokens.rowRadius, tint) }
+        }
+    }
+}
+
+/** 骨架屏里的一块灰底。 */
+@Composable
+private fun SkeletonBar(width: Dp, height: Dp, radius: Dp, tint: Color) {
+    Box(
+        Modifier
+            .size(width, height)
+            .clip(RoundedCornerShape(radius))
+            .background(tint),
+    )
 }
 
 /** 顶部的资料卡：图标、标题、发行商、版本、平台，还有点赞和下载两个动作。 */
