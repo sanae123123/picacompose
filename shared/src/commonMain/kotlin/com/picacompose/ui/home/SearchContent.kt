@@ -53,6 +53,7 @@ import com.picacompose.data.SearchHistory
 import com.picacompose.data.pica
 import com.picacompose.ui.components.PicaTextField
 import com.picacompose.picaapi.model.ComicSummary
+import com.picacompose.picaapi.model.Paged
 import com.picacompose.ui.components.PicaGlyph
 import com.picacompose.ui.components.PicaIcon
 import kotlinx.coroutines.delay
@@ -70,8 +71,12 @@ class SearchState {
     var query by mutableStateOf("")
         private set
 
-    /** 已经搜过的关键词，空表示还没搜过。 */
+    /** 已经搜过的关键词，空表示还没搜过。多词合并时是拼起来给人看的那一条。 */
     var keyword by mutableStateOf("")
+        private set
+
+    /** 这次搜索真正用的词：单个关键词就一条，自定义分类合并搜索会是好几条。 */
+    var keywords by mutableStateOf<List<String>>(emptyList())
         private set
 
     /** 排序方式，null 就是服务端原来的顺序（和本子列表那套一样）。 */
@@ -123,31 +128,44 @@ class SearchState {
     fun submit(text: String = query) {
         val next = text.trim()
         if (next.isEmpty()) return
-        query = next
-        if (next == keyword && pager != null) return
-        keyword = next
-        SearchHistory.add(next)
-        pager = pagerFor(next, sort)
+        submitWords(listOf(next))
+    }
+
+    /**
+     * 多个词一起搜：每个词各拉一页合起来，同一个本子只留一份。
+     *
+     * 自定义分类存了好几条条件时走这里；单关键词也走，少一条分支。
+     */
+    fun submitWords(words: List<String>) {
+        val clean = words.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (clean.isEmpty()) return
+        query = clean.joinToString(" ")
+        if (clean == keywords && pager != null) return
+        keywords = clean
+        keyword = clean.joinToString(" ")
+        SearchHistory.add(clean.first())
+        pager = pagerFor(clean, sort)
     }
 
     /** 换排序：同一个关键词按新顺序重搜一遍，没搜过就只记下来。 */
     fun onSortChange(value: String?) {
         if (value == sort) return
         sort = value
-        if (keyword.isBlank()) return
-        pager = pagerFor(keyword, value)
+        if (keywords.isEmpty()) return
+        pager = pagerFor(keywords, value)
     }
 
     /** 设置里切了内容过滤：同一个关键词按新条件重搜一遍，别把旧结果留在屏幕上。 */
     fun reloadForContentFilter() {
-        if (keyword.isBlank() || pager == null) return
-        pager = pagerFor(keyword, sort)
+        if (keywords.isEmpty() || pager == null) return
+        pager = pagerFor(keywords, sort)
     }
 
     /** 关掉搜索页时清空：词、排序、结果都回到刚进来的样子，热搜词留着不用重拉。 */
     fun reset() {
         query = ""
         keyword = ""
+        keywords = emptyList()
         sort = null
         finished = ComicFinished.All
         tags = emptyList()
@@ -160,24 +178,24 @@ class SearchState {
     fun onFinishedChange(value: ComicFinished) {
         if (value == finished) return
         finished = value
-        if (keyword.isBlank()) return
-        pager = pagerFor(keyword, sort)
+        if (keywords.isEmpty()) return
+        pager = pagerFor(keywords, sort)
     }
 
     /** 换标签筛选，同样的关键词重搜。 */
     fun onTagsChange(value: List<String>) {
         if (value == tags) return
         tags = value
-        if (keyword.isBlank()) return
-        pager = pagerFor(keyword, sort)
+        if (keywords.isEmpty()) return
+        pager = pagerFor(keywords, sort)
     }
 
     /** 换标签黑名单，同样的关键词重搜。 */
     fun onExcludedTagsChange(value: List<String>) {
         if (value == excludedTags) return
         excludedTags = value
-        if (keyword.isBlank()) return
-        pager = pagerFor(keyword, sort)
+        if (keywords.isEmpty()) return
+        pager = pagerFor(keywords, sort)
     }
 
     /**
@@ -186,7 +204,7 @@ class SearchState {
      * 搜索接口不吃完结和标签，所以这两样交给 [Pager] 的 filter 在本地筛；页数、总数
      * 仍按服务端那套走，一页筛得只剩几条时会自己接着往下翻，不会一屏见底。
      */
-    private fun pagerFor(keyword: String, sort: String?): Pager<ComicSummary> {
+    private fun pagerFor(words: List<String>, sort: String?): Pager<ComicSummary> {
         val want = finished.value
         val wantedTags = tags
         val unwantedTags = excludedTags
@@ -203,7 +221,22 @@ class SearchState {
             finishedOk && tagsOk && excludedOk && ContentFilter.allows(comic)
         }
         return Pager(
-            load = { page -> pica.comics.advancedSearch(keyword = keyword, sort = sort, page = page) },
+            load = { page ->
+                // 每个词各要第 page 页，拼成一页。某个词喷了就拿空的顶上，
+                // 不能让一条挂掉把整页都拖没。
+                val results = words.map { word ->
+                    catchingLoad {
+                        pica.comics.advancedSearch(keyword = word, sort = sort, page = page)
+                    }.getOrDefault(Paged())
+                }
+                Paged(
+                    total = results.sumOf { it.total },
+                    limit = results.firstOrNull()?.limit ?: 0,
+                    page = page,
+                    pages = results.maxOfOrNull { it.pages } ?: 0,
+                    docs = results.flatMap { it.docs },
+                )
+            },
             itemKey = { it.id },
             filter = filter,
         )

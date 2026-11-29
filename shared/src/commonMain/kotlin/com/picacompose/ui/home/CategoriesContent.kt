@@ -99,7 +99,7 @@ private fun isCustomCategoryId(id: String): Boolean = id.startsWith(CustomCatego
 private fun CustomCategory.asCategory(): Category = Category(
     id = CustomCategories.keyOf(name),
     title = name,
-    description = query.ifBlank { null },
+    description = queries.joinToString(" · ").ifBlank { null },
     thumb = null,
     isWeb = false,
     link = null,
@@ -216,8 +216,8 @@ fun CategoriesContent(
     onOpenSearch: () -> Unit = {},
     /** 顶栏搜索按钮的变形源：点下去从这颗按钮长成整页搜索。 */
     searchButtonModifier: Modifier = Modifier,
-    /** 自定义分类卡点开：带着它存的搜索词直接进搜索页。 */
-    onOpenSearchWith: (String) -> Unit = {},
+    /** 自定义分类卡点开：把它存的几条条件一起送去搜，结果合并。 */
+    onOpenSearchWith: (List<String>) -> Unit = {},
 ) {
     val colors = MiuixTheme.colorScheme
     val scope = rememberCoroutineScope()
@@ -354,7 +354,7 @@ fun CategoriesContent(
                                             // 自定义分类的笔画页只是自己画的，真正要点的是它存的关键词。
                                             CustomCategories.items
                                                 .firstOrNull { it.name == category.title }
-                                                ?.let { onOpenSearchWith(it.query.ifBlank { it.name }) }
+                                                ?.let { onOpenSearchWith(it.queries.ifEmpty { listOf(it.name) }) }
                                         } else {
                                             val link = category.link
                                             if (category.isWeb && !link.isNullOrBlank()) {
@@ -784,9 +784,9 @@ private fun CustomCategoriesDialog(
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
-                                if (item.query.isNotBlank()) {
+                                if (item.queries.isNotEmpty()) {
                                     Text(
-                                        text = item.query,
+                                        text = item.queries.joinToString(" · "),
                                         style = MiuixTheme.textStyles.footnote1,
                                         color = colors.onSurfaceSecondary,
                                         maxLines = 1,
@@ -844,38 +844,80 @@ private fun CustomCategoriesDialog(
 }
 
 /**
- * 新建 / 改名用的编辑面板：只有一个名称框。
+ * 新建 / 改名字和条件：名称一个框，下面一排条件，可加可删可改。
  *
- * 搜索词这次不摆出来 —— 分类点开时先拿名字去搜；等真需要单独指定关键词再说。
+ * 条件一条都没有也行 —— 点开分类时直接拿名字去搜。
  */
 @Composable
 private fun CustomCategoryEditor(
     initial: CustomCategory?,
     onDismiss: () -> Unit,
 ) {
+    val colors = MiuixTheme.colorScheme
     var name by remember { mutableStateOf(initial?.name.orEmpty()) }
+    var queries by remember { mutableStateOf(initial?.queries.orEmpty()) }
     val canSave = CustomCategories.isNameUsable(name)
 
     PicaAlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (initial == null) "新建分类" else "编辑分类") },
         text = {
-            PicaTextField(
-                value = name,
-                onValueChange = { name = it },
-                placeholder = "分类名称",
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                PicaTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    placeholder = "分类名称",
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(14.dp))
+                Text(
+                    text = "搜索条件",
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = colors.onSurfaceSecondary,
+                )
+                Spacer(Modifier.height(8.dp))
+                queries.forEachIndexed { index, value ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        PicaTextField(
+                            value = value,
+                            onValueChange = { text ->
+                                queries = queries.toMutableList().also { it[index] = text }
+                            },
+                            placeholder = "关键词",
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        PicaIconButton(onClick = {
+                            queries = queries.filterIndexed { i, _ -> i != index }
+                        }) {
+                            PicaGlyph(
+                                icon = PicaIcon.Close,
+                                modifier = Modifier.size(16.dp),
+                                tint = colors.onSurfaceSecondary,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+                PicaTextButton(onClick = { queries = queries + "" }) {
+                    Text("添加条件")
+                }
+            }
         },
         confirmButton = {
             PicaTextButton(
                 onClick = {
                     if (!canSave) return@PicaTextButton
                     if (initial == null) {
-                        CustomCategories.add(name, "")
+                        CustomCategories.add(name, queries)
                     } else {
-                        CustomCategories.rename(initial.name, name)
+                        CustomCategories.rename(initial.name, name, queries)
                     }
                     onDismiss()
                 },

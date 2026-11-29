@@ -5,14 +5,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
 /**
- * 一个自定义分类：名字自己起，内容是搜索词。
+ * 一个自定义分类：名字自己起，里面存一批搜索条件。
  *
- * 先按「名称 + 搜索关键词」存：点开就是搜这个词的结果。别的来源（标签组合、
- * 固定链接）等真要做的时候再加字段，别提前把结构定死。
+ * 点开的时候每个词各搜一遍，结果合到一个列表里。条件是几条就搜几遍，
+ * 一条也没有就拿名字当词去搜。
  */
 data class CustomCategory(
     val name: String,
-    val query: String,
+    val queries: List<String>,
 )
 
 /**
@@ -27,13 +27,13 @@ object CustomCategories {
     var items: List<CustomCategory> by mutableStateOf(load())
         private set
 
-    /** 加一条；重名就替换掉原来那条。名字为空直接忽略，关键词允许为空。 */
-    fun add(name: String, query: String) {
+    /** 加一条；重名就替换掉原来那条。名字为空直接忽略，条件允许一条都没有。 */
+    fun add(name: String, queries: List<String>) {
         val cleanName = name.trim()
         if (cleanName.isEmpty()) return
-        val cleanQuery = query.trim()
         // 新加的顶到最前面：列表和排序记录都按这个来。
-        items = listOf(CustomCategory(cleanName, cleanQuery)) + items.filterNot { it.name == cleanName }
+        items = listOf(CustomCategory(cleanName, cleanQueries(queries))) +
+            items.filterNot { it.name == cleanName }
         SectionOrder.prepend(keyOf(cleanName))
         save()
     }
@@ -54,28 +54,35 @@ object CustomCategories {
     }
 
     /**
-     * 改名：改完顶到最前；新名字要是跟别的撞了，就把撞上的那条顶掉。
+     * 改名、改条件：改完顶到最前；新名字要是跟别的撞了，就把撞上的那条顶掉。
      *
      * 旧名字在排序记录里的 key 会留一条用不上的记录 —— 不影响显示，先不扫。
      */
-    fun rename(oldName: String, newName: String) {
+    fun rename(oldName: String, newName: String, queries: List<String>) {
         val clean = newName.trim()
-        if (clean.isEmpty() || clean == oldName) return
+        if (clean.isEmpty()) return
         val target = items.firstOrNull { it.name == oldName } ?: return
-        items = listOf(target.copy(name = clean)) +
+        if (clean == oldName && cleanQueries(queries) == target.queries) return
+        items = listOf(target.copy(name = clean, queries = cleanQueries(queries))) +
             items.filterNot { it.name == oldName || it.name == clean }
         SectionOrder.prepend(keyOf(clean))
         save()
     }
 
+    /** 去掉空的、重复的条件，顺带把首尾空格剪了。 */
+    private fun cleanQueries(queries: List<String>): List<String> =
+        queries.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+
     private fun save() {
-        kv.put(KEY, items.joinToString("\n") { "${it.name}\t${it.query}" })
+        // 一行一条：名字在最前，后面跟着它的条件，用一个制表符隔开。
+        kv.put(KEY, items.joinToString("\n") { (listOf(it.name) + it.queries).joinToString("\t") })
     }
 
     private fun load(): List<CustomCategory> =
         kv.get(KEY)?.split('\n')?.mapNotNull { line ->
             val parts = line.split('\t')
-            if (parts.size < 2 || parts[0].isBlank()) null else CustomCategory(parts[0], parts[1])
+            if (parts.isEmpty() || parts[0].isBlank()) null
+            else CustomCategory(parts[0], parts.drop(1).filter { it.isNotBlank() })
         }.orEmpty()
 
     /** 名字里带制表符或换行会把存储格式弄乱，存之前挡掉。 */
