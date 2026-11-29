@@ -159,8 +159,19 @@ class SearchState {
         pager = pagerFor(queries)
     }
 
+    /**
+     * 上次按哪一版内容过滤搜的。
+     *
+     * 每次重新进搜索页（比如从本子详情退回来）都会问一次，版本没变就不能重搜 ——
+     * 一重搜就是个新 Pager，列表会先腾空再转圈，滚到第几页也白翻了。
+     */
+    private var filteredVersion = ContentFilter.version
+
     /** 设置里切了内容过滤：同一批条件按新条件重搜一遍，别把旧结果留在屏幕上。 */
     fun reloadForContentFilter() {
+        val version = ContentFilter.version
+        if (version == filteredVersion) return
+        filteredVersion = version
         if (queries.isEmpty() || pager == null) return
         pager = pagerFor(queries)
     }
