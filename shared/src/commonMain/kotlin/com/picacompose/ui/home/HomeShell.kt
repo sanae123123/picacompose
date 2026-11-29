@@ -3,6 +3,7 @@ package com.picacompose.ui.home
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.fadeIn
@@ -50,12 +51,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.backhandler.PredictiveBackHandler
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import com.picacompose.data.pica
 import com.picacompose.picaapi.model.ComicSummary
 import com.picacompose.picaapi.model.UserProfile
-import com.picacompose.ui.components.BackHandlerCompat
 import com.picacompose.data.ContentFilter
 import com.picacompose.data.HelpPages
 import com.picacompose.data.LocalHttpServer
@@ -130,7 +133,7 @@ private val OverlayPage.sharedKey: String
  * 消息页、留言板是「点按钮打开的整页」：用 SharedTransitionLayout 的容器变形，
  * 从卡片 / 磁贴那一块长成整屏（盖住底部栏），返回时缩回原处。
  */
-@OptIn(ExperimentalSharedTransitionApi::class)
+@OptIn(ExperimentalSharedTransitionApi::class, ExperimentalComposeUiApi::class)
 @Composable
 fun HomeShell(
     profile: UserProfile,
@@ -536,7 +539,7 @@ fun HomeShell(
     }
 
     // 整页开着的时候，系统返回先退回上一屏，而不是直接退出 App。
-    BackHandlerCompat(enabled = overlay != OverlayPage.None) {
+    val handleBack: () -> Unit = {
         // 阅读器退回详情页；详情页退回它被点开的地方（列表页 / 排行榜）；
         // 搜索退回分类页（顺手清空搜索页）；别的整页直接回主界面。
         when (overlay) {
@@ -558,6 +561,26 @@ fun HomeShell(
         }
     }
 
+    // 预测性返回：三键导航下长按返回键、手势导航下从边缘侧滑，系统都会先把手势进度推过来。
+    // 跟着进度把整页缩一点，松手才真的退；半途撒手就滑回原样。
+    val backShrink = remember { Animatable(0f) }
+    PredictiveBackHandler(enabled = overlay != OverlayPage.None) { progress ->
+        try {
+            progress.collect { backShrink.snapTo(it.progress.coerceIn(0f, 1f)) }
+            handleBack()
+            backShrink.animateTo(0f, tween(durationMillis = 320, easing = FastOutSlowInEasing))
+        } catch (cancelled: CancellationException) {
+            backShrink.animateTo(0f, tween(durationMillis = 180, easing = FastOutSlowInEasing))
+            throw cancelled
+        }
+    }
+    // 退场把进度留在原处会一直缩着，页面换完就松回去。
+    LaunchedEffect(overlay) {
+        if (overlay == OverlayPage.None && backShrink.value > 0f) {
+            backShrink.animateTo(0f, tween(durationMillis = 320, easing = FastOutSlowInEasing))
+        }
+    }
+
     Box(Modifier.fillMaxSize()) {
         PicaBackdrop()
         SharedTransitionLayout {
@@ -565,7 +588,14 @@ fun HomeShell(
             AnimatedContent(
                 targetState = overlay,
                 transitionSpec = { overlayPageFade() },
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        // 预测性返回时整页跟着手势进度缩，最多 4%，够看出「退了一层」。
+                        val shrink = backShrink.value
+                        scaleX = 1f - BACK_SHRINK_AMOUNT * shrink
+                        scaleY = 1f - BACK_SHRINK_AMOUNT * shrink
+                    },
                 label = "overlayPage",
             ) { page ->
                 val contentScope = this
@@ -1312,3 +1342,6 @@ private fun PicaNavigationBar(pagerState: PagerState, onSelect: (HomeTab) -> Uni
         onSelect = { index -> onSelect(tabs[index]) },
     )
 }
+
+/** 预测性返回时整页最多缩掉的比例。 */
+private const val BACK_SHRINK_AMOUNT = 0.04f
