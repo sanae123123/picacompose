@@ -131,9 +131,14 @@ object ImageIps {
     /**
      * 当前该用的顺序：测速结果优先且按速度排，其余来源只当兜底。
      *
-     * 关了优选就只剩官方源 + 种子；开着但还没测完（冷启动）先用官方源撑着，
-     * 测完 [activatePreferred] 把测速结果整个提到了最前面 —— 此时顺序完全由实测速度决定，
-     * HttpDNS / 下发 IP 里没进前几名的自然就落到后面了。
+     * 三种状态：
+     *
+     * - 还没测完（冷启动）：`/init` 下发的那份排第一 —— 服务端按当前运营商和地区挑的，
+     *   开机那一刻最能指望的就是它；HttpDNS 排第二（可能还没拉到），上次的优选结果只当
+     *   第三层，绝不让一份过期的实测结果挡住刚下发的新地址。
+     * - 测完了（[activatePreferred]）：顺序完全由实测速度决定，官方那两份没进前几名的
+     *   自然落到后面。
+     * - 开关关着：只用官方源 + 内置种子。
      *
      * [turn] 是连接出问题后挪的位数 —— 只在 [rotate] 时变，正常请求每次都是同一个顺序，
      * 免得连接随机跳来跳去把缓存打散。
@@ -142,7 +147,8 @@ object ImageIps {
         val base = when {
             !enabled -> (httpDns + official + SEEDS_V4 + SEEDS_V6).distinct()
             preferredActive -> (preferred + httpDns + official + SEEDS_V4 + SEEDS_V6).distinct()
-            else -> (httpDns + official + preferred + SEEDS_V4 + SEEDS_V6).distinct()
+            // 还没测完：下发的排第一，HttpDNS 第二，上次那份优选只当兜底。
+            else -> (official + httpDns + preferred + SEEDS_V4 + SEEDS_V6).distinct()
         }
         if (base.size <= 1) return base
         val offset = ((turn % base.size) + base.size) % base.size
