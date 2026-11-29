@@ -37,7 +37,7 @@ import kotlin.time.TimeSource
  * 超了就当成这条路不通 —— 换图床地址（必要时连线路一起换）再拉一次。
  *
  * 阅读器另算一套：一页原图卡住时后面的页也跟着排队，等 9 秒太久。所以 5 秒没影就
- * 五路并发拉同一张，再 30 秒还没赢就换线路、并让后台重测 IP 池（见 [raceReader]）。
+ * 十路并发拉同一张，再 30 秒还没赢就换线路、并让后台重测 IP 池（见 [raceReader]）。
  */
 internal class ImageRetryInterceptor : Interceptor {
 
@@ -55,7 +55,7 @@ internal class ImageRetryInterceptor : Interceptor {
                 val first = withTimeoutOrNull(READER_STALL_MS) { chain.proceed() }
                 if (first != null) return settle(chain, first, start)
                 log("reader stall ${READER_STALL_MS}ms $url")
-                NetworkLog.event("图片", "等 ${READER_STALL_MS / 1000} 秒没出图，开五路并拉")
+                NetworkLog.event("图片", "等 ${READER_STALL_MS / 1000} 秒没出图，开十路并拉")
                 // 5 秒没影先把正在用的这台地址降级：不立刻切（会重建客户端、打断这一屏），
                 // 下一批图自然从池子里的下一台开始。
                 LineRouter.demote()
@@ -97,13 +97,17 @@ internal class ImageRetryInterceptor : Interceptor {
     }
 
     /**
-     * 五路并发拉同一张图，谁先到手用谁。
+     * 十路并发拉同一张图，谁先到手用谁。
      *
-     * 五路都走原地址：图床的 DNS 每开一条新连接就把池子往后挪一台（见 `ImageDns` 的
-     * `turn`），所以五条连接自然铺到池子里最快的那几台机器上 —— 等于「从 IP 池里随机挑
-     * 五台一起下」，谁先回来用谁，剩下四条立刻取消。
+     * 十路都走原地址：图床的 DNS 每开一条新连接就把池子往后挪一台（见 `ImageDns` 的
+     * `turn`），所以十条连接自然铺到池子里最快的那十台机器上 —— 等于「从 IP 池里挑
+     * 十台一起下」，谁先回来用谁，剩下九条立刻取消。
      *
-     * 五路全挂的要比「五路都慢」早很多处理：全挂说明这几台地址已经不行了，干等满
+     * 十路而不是五路：池子本来就有十来台实测过的地址，只开五路等于另一半白测；
+     * 而单张原图的瓶颈常常是某一台的边缘节点在抽风，铺得越开越容易撞上不抽的那台。
+     * 赢家用完其余立刻取消，多出来的连接只活到第一个响应头回来，流量代价可以忽略。
+     *
+     * 十路全挂的要比「十路都慢」早很多处理：全挂说明这几台地址已经不行了，干等满
      * [READER_RACE_WINDOW_MS] 只是让用户多盯 30 秒空屏，直接返回 null 让上层换线路，
      * 换过去重置池子往往一秒就出图。
      */
@@ -127,7 +131,7 @@ internal class ImageRetryInterceptor : Interceptor {
                 if (outcome != null) {
                     winner = outcome
                 } else if (tried >= READER_RACE_COPIES) {
-                    // 五路全没影，别把 30 秒窗口等满。
+                    // 十路全没影，别把 30 秒窗口等满。
                     return@withTimeoutOrNull null
                 }
             }
@@ -138,7 +142,7 @@ internal class ImageRetryInterceptor : Interceptor {
             raced != null -> log("race won by ${raced.request.data}")
             tried >= READER_RACE_COPIES -> {
                 log("race lost after $tried tries")
-                NetworkLog.event("图片", "五路竞速都没出图，换线路")
+                NetworkLog.event("图片", "十路竞速都没出图，换线路")
             }
         }
         raced
@@ -193,14 +197,14 @@ internal class ImageRetryInterceptor : Interceptor {
         /** 列表那些图挂多久算「卡住」：超了就换路重拉。 */
         const val STALL_WINDOW_MS = 9_000L
 
-        /** 阅读器的图等多久就开始五路并发。 */
+        /** 阅读器的图等多久就开始十路并发。 */
         const val READER_STALL_MS = 5_000L
 
-        /** 五路并发再等这么久还没赢（加起来 35 秒），就当这条线路有问题，换线并让后台重测。 */
+        /** 十路并发再等这么久还没赢（加起来 35 秒），就当这条线路有问题，换线并让后台重测。 */
         const val READER_RACE_WINDOW_MS = 30_000L
 
-        /** 并发几路：铺到地址池轮换的前几台机器上。 */
-        const val READER_RACE_COPIES = 5
+        /** 并发几路：铺到地址池轮换的前几台机器上，和 `ImageDns` 的 `SPREAD_IPS` 对齐。 */
+        const val READER_RACE_COPIES = 10
     }
 }
 
