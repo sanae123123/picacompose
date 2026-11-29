@@ -348,6 +348,8 @@ internal fun ComicFilterDialog(
         if (categorySuggestions.isNotEmpty()) return@LaunchedEffect
         fetchedCategories = catchingLoad { pica.meta.categories() }
             .getOrDefault(emptyList())
+            // 网页分区（点开是外链的那种）不是真分类，搜索接口吃了也筛不出东西，别列出来。
+            .filterNot { it.isWeb || !it.link.isNullOrBlank() }
             .map { it.title }
             .filter { it.isNotBlank() }
             .distinct()
