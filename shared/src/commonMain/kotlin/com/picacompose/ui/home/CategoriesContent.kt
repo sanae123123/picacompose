@@ -738,10 +738,10 @@ private fun CategoryCard(
 }
 
 /**
- * 「自定义分类」面板：自己起名字、填搜索词，攒一批常用的搜法。
+ * 「自定义分类」面板：列着已经加的那些，每条能改名字、能删。
  *
- * 名字是唯一键，重名就覆盖原来那条；右边叉掉直接删。存本机，不上报。
- * 关键词先空着也行，等真要点开搜的时候再补。
+ * 输入框不摆在这一层 —— 底部那颗加号点开是单独的编辑面板，免得一进来满屏都是框。
+ * 名字是唯一键，重名就覆盖原来那条；存本机，不上报。
  */
 @Composable
 private fun CustomCategoriesDialog(
@@ -749,9 +749,9 @@ private fun CustomCategoriesDialog(
 ) {
     val colors = MiuixTheme.colorScheme
     val pop = rememberDialogPop(onDismiss)
-    var name by remember { mutableStateOf("") }
-    var query by remember { mutableStateOf("") }
-    val canAdd = CustomCategories.isNameUsable(name)
+    // 编辑面板开着没有；[editingName] 为 null 就是新建，否则是改哪一条。
+    var editorOpen by remember { mutableStateOf(false) }
+    var editingName by remember { mutableStateOf<String?>(null) }
 
     PicaAlertDialog(
         onDismissRequest = pop::dismiss,
@@ -766,7 +766,7 @@ private fun CustomCategoriesDialog(
             ) {
                 if (CustomCategories.items.isEmpty()) {
                     Text(
-                        text = "还没有自定义分类。起个名字、填个搜索词，加一条试试。",
+                        text = "还没有自定义分类。点底下的加号加一条。",
                         style = MiuixTheme.textStyles.footnote1,
                         color = colors.onSurfaceSecondary,
                     )
@@ -794,6 +794,16 @@ private fun CustomCategoriesDialog(
                                     )
                                 }
                             }
+                            PicaIconButton(onClick = {
+                                editingName = item.name
+                                editorOpen = true
+                            }) {
+                                PicaGlyph(
+                                    icon = PicaIcon.Edit,
+                                    modifier = Modifier.size(16.dp),
+                                    tint = colors.onSurfaceSecondary,
+                                )
+                            }
                             PicaIconButton(onClick = { CustomCategories.remove(item.name) }) {
                                 PicaGlyph(
                                     icon = PicaIcon.Close,
@@ -804,36 +814,75 @@ private fun CustomCategoriesDialog(
                         }
                     }
                 }
-                Spacer(Modifier.height(14.dp))
-                PicaTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    placeholder = "分类名称",
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(8.dp))
-                PicaTextField(
-                    value = query,
-                    onValueChange = { query = it },
-                    placeholder = "搜索关键词",
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(Modifier.height(10.dp))
-                PicaTextButton(
-                    onClick = {
-                        if (!CustomCategories.isNameUsable(name)) return@PicaTextButton
-                        CustomCategories.add(name, query)
-                        name = ""
-                        query = ""
-                    },
-                    enabled = canAdd,
-                ) {
-                    Text("添加")
-                }
             }
         },
-        confirmButton = { PicaTextButton(onClick = pop::dismiss) { Text("完成") } },
+        confirmButton = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                PicaIconButton(onClick = {
+                    editingName = null
+                    editorOpen = true
+                }) {
+                    PicaGlyph(
+                        icon = PicaIcon.Plus,
+                        modifier = Modifier.size(18.dp),
+                        tint = colors.onSurfaceSecondary,
+                    )
+                }
+                PicaTextButton(onClick = pop::dismiss) { Text("完成") }
+            }
+        },
+    )
+
+    if (editorOpen) {
+        CustomCategoryEditor(
+            initial = editingName?.let { name ->
+                CustomCategories.items.firstOrNull { it.name == name }
+            },
+            onDismiss = { editorOpen = false },
+        )
+    }
+}
+
+/**
+ * 新建 / 改名用的编辑面板：只有一个名称框。
+ *
+ * 搜索词这次不摆出来 —— 分类点开时先拿名字去搜；等真需要单独指定关键词再说。
+ */
+@Composable
+private fun CustomCategoryEditor(
+    initial: CustomCategory?,
+    onDismiss: () -> Unit,
+) {
+    var name by remember { mutableStateOf(initial?.name.orEmpty()) }
+    val canSave = CustomCategories.isNameUsable(name)
+
+    PicaAlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (initial == null) "新建分类" else "编辑分类") },
+        text = {
+            PicaTextField(
+                value = name,
+                onValueChange = { name = it },
+                placeholder = "分类名称",
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        },
+        confirmButton = {
+            PicaTextButton(
+                onClick = {
+                    if (!canSave) return@PicaTextButton
+                    if (initial == null) {
+                        CustomCategories.add(name, "")
+                    } else {
+                        CustomCategories.rename(initial.name, name)
+                    }
+                    onDismiss()
+                },
+                enabled = canSave,
+            ) {
+                Text("保存")
+            }
+        },
     )
 }

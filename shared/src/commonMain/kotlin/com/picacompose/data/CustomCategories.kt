@@ -53,6 +53,21 @@ object CustomCategories {
         save()
     }
 
+    /**
+     * 改名：改完顶到最前；新名字要是跟别的撞了，就把撞上的那条顶掉。
+     *
+     * 旧名字在排序记录里的 key 会留一条用不上的记录 —— 不影响显示，先不扫。
+     */
+    fun rename(oldName: String, newName: String) {
+        val clean = newName.trim()
+        if (clean.isEmpty() || clean == oldName) return
+        val target = items.firstOrNull { it.name == oldName } ?: return
+        items = listOf(target.copy(name = clean)) +
+            items.filterNot { it.name == oldName || it.name == clean }
+        SectionOrder.prepend(keyOf(clean))
+        save()
+    }
+
     private fun save() {
         kv.put(KEY, items.joinToString("\n") { "${it.name}\t${it.query}" })
     }
