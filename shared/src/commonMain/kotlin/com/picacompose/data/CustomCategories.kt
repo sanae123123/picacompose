@@ -3,6 +3,7 @@ package com.picacompose.data
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.picacompose.picaapi.model.ComicSummary
 
 /**
  * 一条搜索条件：一个关键词，外加它自己那套筛选。
@@ -70,11 +71,16 @@ object CustomCategories {
      */
     fun keyOf(name: String): String = ID_PREFIX + name
 
+    /** 条件签名：封面缓存靠它判断条件改没改过。 */
+    fun signatureOf(queries: List<CustomQuery>): String =
+        queries.joinToString(QUERY_SEP) { encodeQuery(it) }.hashCode().toString()
+
     const val ID_PREFIX = "custom:"
 
     fun remove(name: String) {
         if (items.none { it.name == name }) return
         items = items.filterNot { it.name == name }
+        CustomCategoryCovers.forget(name)
         save()
     }
 
@@ -91,6 +97,8 @@ object CustomCategories {
         items = listOf(target.copy(name = clean, queries = cleanQueries(queries))) +
             items.filterNot { it.name == oldName || it.name == clean }
         SectionOrder.prepend(keyOf(clean))
+        // 旧名字那张封面留着也没用了，顺手清掉。
+        if (clean != oldName) CustomCategoryCovers.forget(oldName)
         save()
     }
 
@@ -194,4 +202,19 @@ object CustomCategories {
     private const val QUERY_SEP = "\u0001"
     private const val FIELD_SEP = "\u0002"
     private const val TAG_SEP = "\u0003"
+}
+
+/**
+ * 一条条件的完结 / 标签 / 分类在本地怎么核。
+ *
+ * 服务端那套筛选不保证筛干净（搜索接口根本不吃完结和标签），所以每条条件都自己再过一遍。
+ * 标签名和分类名一律忽略大小写比。
+ */
+fun CustomQuery.matches(comic: ComicSummary): Boolean {
+    if (finished != null && comic.finished != finished) return false
+    if (tags.any { tag -> comic.tags.none { it.equals(tag, ignoreCase = true) } }) return false
+    if (excludedTags.any { tag -> comic.tags.any { it.equals(tag, ignoreCase = true) } }) return false
+    if (categories.any { c -> comic.categories.none { it.equals(c, ignoreCase = true) } }) return false
+    if (excludedCategories.any { c -> comic.categories.any { it.equals(c, ignoreCase = true) } }) return false
+    return true
 }

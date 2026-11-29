@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.dp
 import com.picacompose.data.ContentFilter
 import com.picacompose.data.CustomQuery
 import com.picacompose.data.SearchHistory
+import com.picacompose.data.matches
 import com.picacompose.data.pica
 import com.picacompose.ui.components.PicaTextField
 import com.picacompose.picaapi.model.ComicSummary
@@ -312,7 +313,7 @@ class SearchState {
                         limit = paged.limit,
                         page = page,
                         pages = paged.pages,
-                        docs = paged.docs.filter { matches(condition, it) },
+                        docs = paged.docs.filter { condition.matches(it) },
                     )
                 }
                 Paged(
@@ -326,24 +327,6 @@ class SearchState {
             itemKey = { it.id },
             filter = filter,
         )
-    }
-
-    /** 一条条件的完结 / 标签 / 分类在本地怎么筛。 */
-    private fun matches(condition: CustomQuery, comic: ComicSummary): Boolean {
-        val finishedOk = condition.finished == null || comic.finished == condition.finished
-        val tagsOk = condition.tags.all { tag ->
-            comic.tags.any { it.equals(tag, ignoreCase = true) }
-        }
-        val excludedOk = condition.excludedTags.none { tag ->
-            comic.tags.any { it.equals(tag, ignoreCase = true) }
-        }
-        val categoriesOk = condition.categories.all { category ->
-            comic.categories.any { it.equals(category, ignoreCase = true) }
-        }
-        val categoriesExcludedOk = condition.excludedCategories.none { category ->
-            comic.categories.any { it.equals(category, ignoreCase = true) }
-        }
-        return finishedOk && tagsOk && excludedOk && categoriesOk && categoriesExcludedOk
     }
 
     /** 热搜词只问一次，没拿到就不摆那一块，不挡搜索。 */

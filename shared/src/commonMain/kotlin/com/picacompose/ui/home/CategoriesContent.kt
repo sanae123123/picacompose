@@ -36,6 +36,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -56,10 +57,13 @@ import androidx.compose.ui.window.Dialog
 import com.picacompose.data.HiddenSections
 import com.picacompose.data.CustomCategories
 import com.picacompose.data.CustomCategory
+import com.picacompose.data.CustomCategoryCovers
 import com.picacompose.data.CustomQuery
 import com.picacompose.data.SectionOrder
+import com.picacompose.data.matches
 import com.picacompose.data.pica
 import com.picacompose.picaapi.model.Category
+import com.picacompose.picaapi.model.Thumbnail
 import com.picacompose.ui.components.PicaAlertDialog
 import com.picacompose.ui.components.PicaCheckbox
 import com.picacompose.ui.components.PicaGlyph
@@ -95,16 +99,55 @@ private fun isCustomCategoryId(id: String): Boolean = id.startsWith(CustomCatego
 /**
  * 把一条自定义分类伪装成 [Category]，好跟服务端分区共用一个卡片和网格。
  *
- * 名字当标题、搜索词当描述；没有服务端下发的那张缩略图，封面那块交给调用方自己画。
+ * 名字当标题、搜索词当描述；[cover] 是搜到的第一本封面，没有就交给调用方自己画字。
  */
-private fun CustomCategory.asCategory(): Category = Category(
+private fun CustomCategory.asCategory(cover: Thumbnail? = null): Category = Category(
     id = CustomCategories.keyOf(name),
     title = name,
     description = queries.joinToString(" · ") { it.keyword }.ifBlank { null },
-    thumb = null,
+    thumb = cover,
     isWeb = false,
     link = null,
 )
+
+/**
+ * 给一条自定义分类找张封面：搜一遍，取第一条有图的。
+ *
+ * 只拉第一页 —— 封面就是个脸面，为它翻页不值当；多条条件按顺序试，
+ * 前一条筛不出东西就换下一条。拿到的图在本地再核一遍条件，免得拿错。
+ */
+private suspend fun firstComicThumb(queries: List<CustomQuery>): Thumbnail? {
+    val conditions = queries.ifEmpty { listOf(CustomQuery("")) }
+    conditions.forEach { condition ->
+        val paged = try {
+            if (condition.keyword.isEmpty()) {
+                pica.comics.list(
+                    page = 1,
+                    category = condition.categories.firstOrNull(),
+                    tag = condition.tags.firstOrNull(),
+                    finished = condition.finished,
+                    sort = condition.sort,
+                )
+            } else {
+                pica.comics.advancedSearch(
+                    keyword = condition.keyword,
+                    categories = condition.categories,
+                    sort = condition.sort,
+                    page = 1,
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return@forEach
+        }
+        paged.docs
+            .firstOrNull { condition.matches(it) && !it.thumb?.path.isNullOrBlank() }
+            ?.thumb
+            ?.let { return it }
+    }
+    return null
+}
 
 /**
  * 自定义分类 + 服务端下发的分区，拼成一整列。
@@ -112,8 +155,10 @@ private fun CustomCategory.asCategory(): Category = Category(
  * 隐藏面板、排序面板、网格都拿这一列干活，key 还是 [HiddenSections.keyOf]，
  * 所以「自己加的」和「服务端给的」在里面一视同仁。
  */
-private fun mergedCategories(server: List<Category>): List<Category> =
-    CustomCategories.items.map { it.asCategory() } + server
+private fun mergedCategories(
+    server: List<Category>,
+    covers: Map<String, Thumbnail> = emptyMap(),
+): List<Category> = CustomCategories.items.map { it.asCategory(covers[it.name]) } + server
 
 /**
  * 广告页域名的兜底值。
@@ -234,6 +279,23 @@ fun CategoriesContent(
     // 官方的「点击救哔咔」磁贴是轮播的广告图，这里取第一批广告的封面。
     LaunchedEffect(state) { state.ensureAdCover() }
 
+    // 自定义分类的封面：第一次见（或者条件改过）就搜一页，拿第一本的缩略图当脸。
+    // 存本机，下次进来直接用；一张都搜不到就不存，卡片退回名字首字。
+    val customCovers = remember { mutableStateMapOf<String, Thumbnail>() }
+    LaunchedEffect(CustomCategories.items) {
+        CustomCategories.items.forEach { item ->
+            val signature = CustomCategoryCovers.signatureOf(item.queries)
+            val cached = CustomCategoryCovers.get(item.name, signature)
+            if (cached != null) {
+                customCovers[item.name] = cached
+                return@forEach
+            }
+            val fetched = firstComicThumb(item.queries) ?: return@forEach
+            CustomCategoryCovers.put(item.name, signature, fetched)
+            customCovers[item.name] = fetched
+        }
+    }
+
     PageScaffold(
         state = listState,
         header = {
@@ -329,7 +391,7 @@ fun CategoriesContent(
         }
         // 自定义分类跟服务端分区拼成一整列：隐藏、排序、网格都按这一列算。
         val allList = state.categories?.let { server ->
-            mergedCategories(server)
+            mergedCategories(server, customCovers)
                 .filterNot { HiddenSections.isHidden(HiddenSections.keyOf(it)) }
                 .let { shown -> SectionOrder.apply(shown) { category -> HiddenSections.keyOf(category) } }
         }
@@ -368,7 +430,7 @@ fun CategoriesContent(
                                     modifier = Modifier
                                         .weight(1f)
                                         .then(if (isCustom) Modifier else categoryTileModifier(category)),
-                                    artContent = if (isCustom) {
+                                    artContent = if (isCustom && category.thumb == null) {
                                         {
                                             Box(
                                                 modifier = Modifier
