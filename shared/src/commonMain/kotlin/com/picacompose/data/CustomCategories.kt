@@ -88,12 +88,24 @@ object CustomCategories {
         save()
     }
 
-    /** 去掉空词、整条重复的条件，顺带把首尾空格剪了。 */
-    private fun cleanQueries(queries: List<CustomQuery>): List<CustomQuery> =
-        queries
-            .map { it.copy(keyword = it.keyword.trim(), tags = it.tags.distinct(), excludedTags = it.excludedTags.distinct()) }
-            .filter { it.keyword.isNotEmpty() }
+    /**
+     * 去掉首尾空格、整条重复的；空词只在整组都空时留一条，表示「全部本子」。
+     *
+     * 混在真词里的空条件没意义，直接扔 —— 一条空的加一条有词的，搜的还是那个词。
+     */
+    private fun cleanQueries(queries: List<CustomQuery>): List<CustomQuery> {
+        val cleaned = queries
+            .map {
+                it.copy(
+                    keyword = it.keyword.trim(),
+                    tags = it.tags.distinct(),
+                    excludedTags = it.excludedTags.distinct(),
+                )
+            }
             .distinct()
+        val named = cleaned.filter { it.keyword.isNotEmpty() }
+        return if (named.isNotEmpty()) named else cleaned.take(1)
+    }
 
     private fun save() {
         kv.put(KEY, items.joinToString(LINE_SEP) { encode(it) })

@@ -139,16 +139,15 @@ class SearchState {
      * 自定义分类带好各自筛选进来走这里；搜索框自己搜就一条，少一条分支。
      */
     fun submitQueries(input: List<CustomQuery>) {
-        val clean = input
-            .map { it.copy(keyword = it.keyword.trim()) }
-            .filter { it.keyword.isNotEmpty() }
-        if (clean.isEmpty()) return
-        query = clean.joinToString(" ") { it.keyword }
-        if (clean == queries && pager != null) return
-        queries = clean
+        val clean = input.map { it.copy(keyword = it.keyword.trim()) }
+        // 一条条件都没有就当一条「留空」的：进搜索页就能看到全部本子，不用先输点什么。
+        val effective = clean.ifEmpty { listOf(CustomQuery("")) }
+        query = effective.joinToString(" ") { it.keyword }.trim()
+        if (effective == queries && pager != null) return
+        queries = effective
         keyword = query
-        SearchHistory.add(clean.first().keyword)
-        pager = pagerFor(clean)
+        effective.firstOrNull { it.keyword.isNotEmpty() }?.let { SearchHistory.add(it.keyword) }
+        pager = pagerFor(effective)
     }
 
     /** 换排序：所有条件跟着改，重搜一遍；没搜过就只记下来，下次提交带上。 */
@@ -222,11 +221,21 @@ class SearchState {
                 // 不能让一条挂掉把整页都拖没。
                 val groups = conditions.map { condition ->
                     val paged = catchingLoad {
-                        pica.comics.advancedSearch(
-                            keyword = condition.keyword,
-                            sort = condition.sort,
-                            page = page,
-                        )
+                        if (condition.keyword.isEmpty()) {
+                            // 不填词就是「全部本子」：走普通列表接口，排序和完结照样带上。
+                            pica.comics.list(
+                                page = page,
+                                tag = condition.tags.firstOrNull(),
+                                finished = condition.finished,
+                                sort = condition.sort,
+                            )
+                        } else {
+                            pica.comics.advancedSearch(
+                                keyword = condition.keyword,
+                                sort = condition.sort,
+                                page = page,
+                            )
+                        }
                     }.getOrDefault(Paged())
                     Paged(
                         total = paged.total,
