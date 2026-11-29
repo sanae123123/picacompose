@@ -90,6 +90,7 @@ import com.picacompose.data.ReaderVolumeKeys
 import com.picacompose.data.pica
 import com.picacompose.data.OfflineImageKey
 import com.picacompose.data.OfflineLibrary
+import com.picacompose.picaapi.imageResponseStartedAt
 import com.picacompose.picaapi.model.Episode
 import com.picacompose.ui.components.PicaGlyph
 import com.picacompose.ui.components.PicaIcon
@@ -119,8 +120,16 @@ private const val MAX_ZOOM = 5f
  */
 private const val READER_WAIT_SECONDS = 5
 
+/**
+ * 已经连上（收到过响应头）时再给的宽限，配合 `ImageRetryInterceptor.READER_GRACE_MS`。
+ *
+ * 屏幕上必须跟着加：网络那边多等五秒，这里却从 5 直接跳到竞速，就成了「显示还剩零秒、
+ * 图却还在安安静静地传」，比不给秒数更让人摸不着头脑。
+ */
+private const val READER_GRACE_SECONDS = 5
+
 /** 第二段：几路并发抢，配合 `ImageRetryInterceptor.READER_RACE_WINDOW_MS`。 */
-private const val READER_RACE_SECONDS = 30
+private const val READER_RACE_SECONDS = 8
 
 /** 最后一段的上限，和 OkHttp 的请求超时对齐；到点还没图就是真失败了。 */
 private const val READER_TIMEOUT_SECONDS = 60
@@ -711,6 +720,10 @@ private fun ReaderPage(
     // 加载时分段数秒：干等一个转圈最熬人，每段都给个「还剩几秒」心里有底。
     // 时间线和 ImageRetryInterceptor 对齐：正常拉 5 秒 → 并发抢 30 秒 → 换线路重拉，最多到请求超时。
     var elapsed by remember(model) { mutableIntStateOf(0) }
+    // 第一段到点时看一眼图床回过响应头没有：回过就说明连接建起来了、图正在传，只是还没传完
+    // —— 这时候换路等于把已经下了一半的进度扔掉重来，所以再给五秒。没回过才是真没连上。
+    // 快照一次就定住，不然倒计时会在 5 和 10 之间来回跳。
+    var graced by remember(model) { mutableStateOf(false) }
     // 和预抓用同一套请求参数，缓存才对得上。
     val request = remember(model) {
         ImageRequest.Builder(platformContext)
@@ -724,22 +737,26 @@ private fun ReaderPage(
         while (true) {
             delay(1_000)
             elapsed++
+            if (!graced && elapsed == READER_WAIT_SECONDS) {
+                graced = (model as? String)?.let { imageResponseStartedAt(it) > 0 } == true
+            }
         }
     }
     val failed = state is AsyncImagePainter.State.Error
-    val racing = elapsed >= READER_WAIT_SECONDS &&
-        elapsed < READER_WAIT_SECONDS + READER_RACE_SECONDS
-    val stalled = elapsed >= READER_WAIT_SECONDS + READER_RACE_SECONDS
+    // 第一段有多长取决于「图到底在不在传」：还没连上是五秒，已经在传是五秒加五秒。
+    val wait = READER_WAIT_SECONDS + if (graced) READER_GRACE_SECONDS else 0
+    val racing = elapsed >= wait && elapsed < wait + READER_RACE_SECONDS
+    val stalled = elapsed >= wait + READER_RACE_SECONDS
     // 当前这一段的剩余秒数，以及它有多长（进度条按段重新走）。
     val left = when {
-        !racing && !stalled -> READER_WAIT_SECONDS - elapsed
-        racing -> READER_WAIT_SECONDS + READER_RACE_SECONDS - elapsed
+        !racing && !stalled -> wait - elapsed
+        racing -> wait + READER_RACE_SECONDS - elapsed
         else -> (READER_TIMEOUT_SECONDS - elapsed).coerceAtLeast(0)
     }
     val span = when {
-        !racing && !stalled -> READER_WAIT_SECONDS
+        !racing && !stalled -> wait
         racing -> READER_RACE_SECONDS
-        else -> READER_TIMEOUT_SECONDS - READER_WAIT_SECONDS - READER_RACE_SECONDS
+        else -> READER_TIMEOUT_SECONDS - wait - READER_RACE_SECONDS
     }
 
     Box(Modifier.fillMaxWidth()) {
@@ -781,6 +798,8 @@ private fun ReaderPage(
                 } else {
                     ReaderLoadingBar(
                         text = when {
+                            graced && !racing && !stalled && pageNumber > 0 -> "第 $pageNumber 页正在传，最多再等 $left 秒"
+                            graced && !racing && !stalled -> "正在传，最多再等 $left 秒"
                             !racing && !stalled && pageNumber > 0 -> "第 $pageNumber 页最多再等 $left 秒"
                             !racing && !stalled -> "最多再等 $left 秒"
                             racing && pageNumber > 0 -> "第 $pageNumber 页换路再试，最多再等 $left 秒"

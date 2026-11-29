@@ -180,6 +180,9 @@ object ImageIps {
         if (imgBad.put(ip, TimeSource.Monotonic.markNow()) == null) {
             picaLog("PicaImage", "记下 $ip 对 img 不接（403），共 ${imgBad.size} 台")
         }
+        // 顺手也排到池子最后：`imgBad` 只管 `img` 域名的解析，而这类边缘其实对整个
+        // picacomic 都不接（接口 URL 钉到它上面同样是 403），所以两边都得让开。
+        demote(ip)
     }
 
     /** 这台地址是不是已知对 `img.picacomic.com` 不接。 */

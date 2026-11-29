@@ -39,8 +39,13 @@ private val probeClient = OkHttpClient.Builder()
  *   耗时被压得看不见，10 字节能把「数据开始流」这个环节也带进来。
  * - `Cache-Control: no-cache` —— 强制回源。不加的话边缘可能拿缓存直接应答，又变成没碰源站。
  *
- * 不看状态码：只要 `execute()` 拿到响应头，就说明这条链路是通的；假地址会在握手阶段抛异常，
- * 自然记成不通。
+ * 状态码必须看：`200..299` 才算通。
+ *
+ * 这一条以前写的是「只要拿到响应头就算通，假地址会在握手阶段抛异常」，被现实打回来了 ——
+ * Cloudflare 上对不接这个域名的边缘回的是 403 加十七个字节的错误页，握手、TLS、传数据全都
+ * 成功，只有内容不对。这类边缘因为回得飞快，在优选里反而排到最前面，接着整屏图钉在它上面
+ * 挨着报 403：本子翻到后面全是「The host resolved to an IP address that the site owner
+ * does not have access to」，接口也一起 403 —— 因为接口引擎吃的是同一份池子。
  */
 private fun probeOne(ip: String, url: String): Long? = runCatching {
     val address = InetAddress.getByName(ip)
@@ -53,9 +58,12 @@ private fun probeOne(ip: String, url: String): Long? = runCatching {
         .get()
         .build()
     val start = TimeSource.Monotonic.markNow()
-    client.newCall(request).execute().use {
+    client.newCall(request).execute().use { response ->
+        // 403 也是「有响应头、链路全通」，但内容根本不对 —— 这种机器排进池子就是灾难。
+        // 301/302 同理：这条测的地址自己不该再跳。
+        if (response.code !in 200..299) return@runCatching null
         // 读完这十来个字节再扔：要的是「数据真的到了」那一下，不是连上就算。
-        it.body?.bytes()
+        response.body?.bytes()
         start.elapsedNow().inWholeMilliseconds
     }
 }.getOrNull()
