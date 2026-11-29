@@ -129,7 +129,7 @@ private const val READER_WAIT_SECONDS = 5
 private const val READER_GRACE_SECONDS = 5
 
 /** 第二段：几路并发抢，配合 `ImageRetryInterceptor.READER_RACE_WINDOW_MS`。 */
-private const val READER_RACE_SECONDS = 8
+private const val READER_RACE_SECONDS = 30
 
 /** 最后一段的上限，和 OkHttp 的请求超时对齐；到点还没图就是真失败了。 */
 private const val READER_TIMEOUT_SECONDS = 60

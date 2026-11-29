@@ -274,10 +274,11 @@ internal class ImageRetryInterceptor : Interceptor {
         /**
          * 十路并发最多等这么久。
          *
-         * 十路里只要有一台地址是通的，一秒内就该回首字节；八秒还不回来，说明这十台都不行，
-         * 继续等只是让用户干看。
+         * 和界面上倒计时第二段（`ReaderContent` 的 `READER_RACE_SECONDS`）必须是一个数：
+         * 两边差一秒都会出现「显示还在抢、其实早换路了」这种自相矛盾。带宽分薄的时候
+         * 十路里能有一路传完也要三十秒，收太短等于白开十路。
          */
-        const val READER_RACE_WINDOW_MS = 8_000L
+        const val READER_RACE_WINDOW_MS = 30_000L
 
         /** 从开始到换线路的总预算：只给日志和提示文案用，不是又一段等待。 */
         const val READER_ALL_MS = READER_STALL_MS + READER_GRACE_MS + READER_RACE_WINDOW_MS

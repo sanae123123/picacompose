@@ -127,6 +127,9 @@ actual fun imageEngine(): HttpClientEngine? = OkHttp.create {
                 protocol: Protocol?,
             ) {
                 inetSocketAddress.address.hostAddress?.let { callIps[call] = it }
+                // 握手完就算「这条路上有人」：界面上那句「连上了就再给五秒」，等的正是这一刻。
+                // 响应头一般紧随其后，但也有边缘先握手、隔一两秒才吐头 —— 那也算连上了。
+                markImageResponseStarted(call.request().url.toString())
             }
 
             override fun responseHeadersEnd(call: Call, response: Response) {
