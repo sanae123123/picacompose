@@ -110,6 +110,7 @@ private fun getDohAnswers(url: String): List<String> {
 actual fun dohEngine(pinnedIps: List<String>): HttpClientEngine? = OkHttp.create {
     config {
         dispatcher(unlimitedDispatcher())
+        addInterceptor(BadEdgeInterceptor)
         dns(DohDns(pinnedIps))
     }
 }

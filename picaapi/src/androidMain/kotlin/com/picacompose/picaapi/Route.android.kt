@@ -18,6 +18,7 @@ internal fun unlimitedDispatcher() = okhttp3.Dispatcher().apply {
 actual fun systemEngine(): HttpClientEngine? = OkHttp.create {
     config {
         dispatcher(unlimitedDispatcher())
+        addInterceptor(BadEdgeInterceptor)
         dns(object : Dns {
             override fun lookup(hostname: String): List<InetAddress> {
                 val resolved = Dns.SYSTEM.lookup(hostname)
@@ -34,6 +35,7 @@ actual suspend fun pinnedEngine(ips: List<String>): HttpClientEngine? {
     return OkHttp.create {
         config {
             dispatcher(unlimitedDispatcher())
+            addInterceptor(BadEdgeInterceptor)
             dns(object : Dns {
                 private fun address(ip: String): InetAddress? =
                     runCatching { InetAddress.getByName(ip) }.getOrNull()
