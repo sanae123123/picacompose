@@ -72,6 +72,14 @@ class SearchState {
     var query by mutableStateOf("")
         private set
 
+    /**
+     * 这次是从自定义分类点进来的。
+     *
+     * 词和筛选都是分类里定好的，搜索框摆出来只会诱人去改，干脆不显示。
+     */
+    var fromCustomCategory by mutableStateOf(false)
+        private set
+
     /** 已经搜过的关键词，空表示还没搜过。多词合并时是拼起来给人看的那一条。 */
     var keyword by mutableStateOf("")
         private set
@@ -138,13 +146,18 @@ class SearchState {
      *
      * 自定义分类带好各自筛选进来走这里；搜索框自己搜就一条，少一条分支。
      */
-    fun submitQueries(input: List<CustomQuery>) {
+    fun submitQueries(input: List<CustomQuery>, fromCustomCategory: Boolean = false) {
         val clean = input.map { it.copy(keyword = it.keyword.trim()) }
         // 一条条件都没有就当一条「留空」的：进搜索页就能看到全部本子，不用先输点什么。
         val effective = clean.ifEmpty { listOf(CustomQuery("")) }
         query = effective.joinToString(" ") { it.keyword }.trim()
-        if (effective == queries && pager != null) return
+        if (effective == queries && pager != null) {
+            // 同一批条件再点一次不算重搜，但「从哪进来的」得跟着换。
+            this.fromCustomCategory = fromCustomCategory
+            return
+        }
         queries = effective
+        this.fromCustomCategory = fromCustomCategory
         keyword = query
         effective.firstOrNull { it.keyword.isNotEmpty() }?.let { SearchHistory.add(it.keyword) }
         pager = pagerFor(effective)
@@ -181,6 +194,7 @@ class SearchState {
         query = ""
         keyword = ""
         queries = emptyList()
+        fromCustomCategory = false
         sort = null
         finished = ComicFinished.All
         tags = emptyList()
@@ -482,44 +496,47 @@ fun SearchContent(
                     }
                 }
                 // 搜索框：回车 / 键盘上的搜索键 / 右边那颗「搜索」都行。
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 6.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    PicaTextField(
-                        value = state.query,
-                        onValueChange = state::onQueryChange,
-                        modifier = Modifier.weight(1f).focusRequester(focus),
-                        placeholder = "搜本子：标题、作者",
-                        singleLine = true,
-                        cornerRadius = 999.dp,
-                        textStyle = MiuixTheme.textStyles.body1,
-                        leadingIcon = {
-                            PicaGlyph(
-                                icon = PicaIcon.Search,
-                                modifier = Modifier.size(20.dp),
-                                tint = colors.onSurfaceSecondary,
-                            )
-                        },
-                        trailingIcon = {
-                            if (state.query.isNotEmpty()) {
-                                PicaIconButton(onClick = { state.onQueryChange("") }) {
-                                    PicaGlyph(
-                                        icon = PicaIcon.Close,
-                                        modifier = Modifier.size(18.dp),
-                                        tint = colors.onSurfaceSecondary,
-                                    )
+                // 从自定义分类进来就整行不摆：词是分类定好的，改了就不是这个分类了。
+                if (!state.fromCustomCategory) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        PicaTextField(
+                            value = state.query,
+                            onValueChange = state::onQueryChange,
+                            modifier = Modifier.weight(1f).focusRequester(focus),
+                            placeholder = "搜本子：标题、作者",
+                            singleLine = true,
+                            cornerRadius = 999.dp,
+                            textStyle = MiuixTheme.textStyles.body1,
+                            leadingIcon = {
+                                PicaGlyph(
+                                    icon = PicaIcon.Search,
+                                    modifier = Modifier.size(20.dp),
+                                    tint = colors.onSurfaceSecondary,
+                                )
+                            },
+                            trailingIcon = {
+                                if (state.query.isNotEmpty()) {
+                                    PicaIconButton(onClick = { state.onQueryChange("") }) {
+                                        PicaGlyph(
+                                            icon = PicaIcon.Close,
+                                            modifier = Modifier.size(18.dp),
+                                            tint = colors.onSurfaceSecondary,
+                                        )
+                                    }
                                 }
-                            }
-                        },
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = { submit(null) }),
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    PicaTextButton(onClick = { submit(null) }) {
-                        Text("搜索", style = MiuixTheme.textStyles.button)
+                            },
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = { submit(null) }),
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        PicaTextButton(onClick = { submit(null) }) {
+                            Text("搜索", style = MiuixTheme.textStyles.button)
+                        }
                     }
                 }
             }

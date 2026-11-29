@@ -677,8 +677,9 @@ fun HomeShell(
                                             overlayOrdinal = OverlayPage.Search.ordinal
                                         },
                                         // 自定义分类：把存的条件连筛选一起送去搜，结果合并。
+                                        // 从这儿进来的搜索页不摆搜索框，词是分类定好的。
                                         onOpenSearchWith = { conditions ->
-                                            searchState.submitQueries(conditions)
+                                            searchState.submitQueries(conditions, fromCustomCategory = true)
                                             overlayOrdinal = OverlayPage.Search.ordinal
                                         },
                                         onOpenGames = {
