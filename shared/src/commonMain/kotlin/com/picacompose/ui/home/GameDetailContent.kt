@@ -44,7 +44,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.picacompose.data.pica
 import com.picacompose.picaapi.model.GameDetail
-import com.picacompose.ui.components.PicaButton
 import com.picacompose.ui.components.PicaCircularProgress
 import com.picacompose.ui.components.PicaGlyph
 import com.picacompose.ui.components.PicaIcon
@@ -407,30 +406,22 @@ private fun GameHero(
             )
 
             Spacer(Modifier.height(14.dp))
+            // 跟本子详情页用同一套胶囊：点过是实心 + 主色底，没点过是空心 + 灰底。
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                PicaButton(onClick = { scope.launch { state.toggleLike() } }) {
-                    PicaGlyph(
-                        icon = PicaIcon.Like,
-                        modifier = Modifier.size(18.dp),
-                        tint = colors.onPrimary,
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = if (state.liked) "已赞" else "点赞",
-                        style = MiuixTheme.textStyles.button,
-                    )
-                }
+                ActionPill(
+                    icon = PicaIcon.Like,
+                    label = "赞 ${compactCount(state.likesCount)}",
+                    active = state.liked,
+                    onClick = { scope.launch { state.toggleLike() } },
+                )
                 val apk = game.androidLinks.firstOrNull { it.isNotBlank() }
                 if (apk != null) {
-                    PicaTextButton(onClick = { openBrowser(apk) }) {
-                        PicaGlyph(
-                            icon = PicaIcon.Download,
-                            modifier = Modifier.size(18.dp),
-                            tint = colors.primary,
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text("下载", style = MiuixTheme.textStyles.button)
-                    }
+                    ActionPill(
+                        icon = PicaIcon.Download,
+                        label = "下载",
+                        active = false,
+                        onClick = { openBrowser(apk) },
+                    )
                 }
             }
         }

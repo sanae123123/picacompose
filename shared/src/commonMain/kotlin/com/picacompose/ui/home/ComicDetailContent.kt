@@ -980,7 +980,7 @@ progress = fraction,
 
 /** 点赞 / 收藏那两粒胶囊，点过就填色。 */
 @Composable
-private fun ActionPill(
+internal fun ActionPill(
     icon: PicaIcon,
     label: String,
     active: Boolean,
