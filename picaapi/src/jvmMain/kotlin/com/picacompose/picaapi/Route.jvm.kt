@@ -16,7 +16,7 @@ actual suspend fun probeImageIps(
     candidates: List<String>,
     limit: Int,
     thresholdMs: Long,
-    host: String,
+    url: String?,
     onProgress: ((tested: Int, total: Int, fastestMs: Long?) -> Unit)?,
     onHit: ((ip: String, latencyMs: Long) -> Unit)?,
 ): List<String> = emptyList()

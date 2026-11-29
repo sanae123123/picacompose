@@ -40,6 +40,10 @@ class RouteStore(private val kv: KeyValueStore = platformKeyValueStore()) {
     val savedImageIpsAt: Long?
         get() = kv.get(KEY_IMAGE_IPS_AT)?.toLongOrNull()
 
+    /** 上次拿去测速的那张图：冷启动先拿它开测，不用等首屏把图拼出来。 */
+    val savedProbeUrl: String?
+        get() = kv.get(KEY_PROBE_URL)?.takeIf { it.isNotBlank() }
+
     /** 已经证实超时/连不上的接口地址：重建客户端时剔掉，不再拿它们试。 */
     val savedBadIps: List<String>
         get() = kv.get(KEY_BAD_IPS)
@@ -65,6 +69,10 @@ class RouteStore(private val kv: KeyValueStore = platformKeyValueStore()) {
         kv.put(KEY_IMAGE_SERVER, value?.takeIf { it.isNotBlank() })
     }
 
+    fun saveProbeUrl(value: String?) {
+        kv.put(KEY_PROBE_URL, value?.takeIf { it.startsWith("http") })
+    }
+
     fun save(line: PicaLine?, ips: List<String>, latencyMs: Long?) {
         kv.put(KEY_LINE, line?.channel?.toString())
         kv.put(KEY_IPS, ips.takeIf { it.isNotEmpty() }?.joinToString(","))
@@ -76,6 +84,7 @@ class RouteStore(private val kv: KeyValueStore = platformKeyValueStore()) {
         const val KEY_IPS = "route.dnsIps"
         const val KEY_LATENCY = "route.latencyMs"
         const val KEY_IMAGE_SERVER = "route.imageServer"
+        const val KEY_PROBE_URL = "route.probeUrl"
         const val KEY_IMAGE_IPS = "route.imageIps"
         const val KEY_IMAGE_IPS_AT = "route.imageIpsAt"
         const val KEY_BAD_IPS = "route.badIps"

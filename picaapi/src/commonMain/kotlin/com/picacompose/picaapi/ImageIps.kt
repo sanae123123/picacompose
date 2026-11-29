@@ -172,11 +172,17 @@ object ImageIps {
 /**
  * 测一遍 [candidates]，按「建连 + TLS 握手 + 响应头」的耗时从快到慢返回前 [limit] 个。
  *
- * 拿每台地址当 DNS 解析结果，对图床域名 [host] 的 `/cdn-cgi/trace` 发一次 `HEAD`：能过 TLS、
- * 拿到响应头就算可用。不读响应体 —— 探针不该为一张图耗流量，也不该被图的大小拖慢，要的只是
- * 这条地址通不通、往返多快。路径选 trace 是因为它由 Cloudflare 边缘直接生成、不回源；换成
- * 图床根路径就要回源，测出来的是源站负载而不是边缘距离。IPv6 地址在没有 v6 出口的设备上会
- * 直接失败，不影响 v4。
+ * 拿每台地址当 DNS 解析结果，去拉 [url] 那张图：能过 TLS、拿到响应头就算可用。
+ *
+ * [url] 必须是一张**真实存在的图床图片**。第一版打的是 `/cdn-cgi/trace`——那是 Cloudflare
+ * 边缘自己生成的响应，压根不回源，测出来只是「边缘离你多近」；可实际拉图要走源站，边缘快
+ * 不代表源站快，选出来的 IP 经常一拉图就卡。现在改成真的去取图，必须穿过源站链路。
+ *
+ * 「极小极小」靠 Range 兜：请求带 `Range: bytes=0-0`，只要第一个字节，响应是 206 加一字节，
+ * 流量可以忽略不计，但握手、回源、首字节这几个环节一个不少。再叠一个 `Cache-Control:
+ * no-cache`，免得边缘拿缓存直接糊回来、又变成没碰源站。
+ *
+ * IPv6 地址在没有 v6 出口的设备上会直接失败，不影响 v4。
  *
  * 打的是图床而不是接口域名：这套 IP 池最终是给图片用的，接口和图床虽然同属 Cloudflare，
  * 源站不一定是一套，测图片就该测图片那条路。
@@ -189,10 +195,8 @@ expect suspend fun probeImageIps(
     candidates: List<String>,
     limit: Int = 10,
     thresholdMs: Long = 500,
-    host: String = DEFAULT_IMAGE_PROBE_HOST,
+    url: String?,
     onProgress: ((tested: Int, total: Int, fastestMs: Long?) -> Unit)? = null,
     onHit: ((ip: String, latencyMs: Long) -> Unit)? = null,
 ): List<String>
 
-/** 探针默认打哪个图床域名；调用方拿到 `/init` 下发的 imageServer 后可以换掉。 */
-const val DEFAULT_IMAGE_PROBE_HOST = "s3.picacomic.com"

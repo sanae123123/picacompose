@@ -4,7 +4,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.picacompose.picaapi.CloudflareIps
-import com.picacompose.picaapi.DEFAULT_IMAGE_PROBE_HOST
 import com.picacompose.picaapi.ImageIps
 import com.picacompose.picaapi.probeImageIps
 import com.picacompose.picaapi.resolveViaHttpDns
@@ -32,6 +31,23 @@ internal object ImageHosts {
     fun update(value: String?) {
         val next = value?.trim()?.takeIf { it.isNotEmpty() }
         if (next != server) server = next
+    }
+
+    /**
+     * 测速打哪张图：接口里拼出来的第一张真实图床图片地址。
+     *
+     * 必须是真的图片 —— 探针要穿过源站链路，拿根路径或者边缘生成的 trace 顶替都测不出
+     * 拉图的真实耗时。这里只留第一张，后面来多少都不换：同一张反复测才好比。
+     */
+    var probeUrl: String? by mutableStateOf(null)
+        private set
+
+    /** 记一张真实图片地址当测速目标；已经有就不动。存盘，下次冷启动不用等首屏拼图。 */
+    fun noteProbeUrl(url: String?) {
+        if (probeUrl != null) return
+        val next = url?.trim()?.takeIf { it.startsWith("http") } ?: return
+        probeUrl = next
+        runCatching { RouteStore().saveProbeUrl(next) }
     }
 }
 
@@ -79,17 +95,20 @@ internal suspend fun keepImageIpsFresh() {
     // 设置页先摆上一轮的结果：不然一进设置就显示「官方源 + 内置种子」、
     // 「还没有测过」，看着像把上次的记录丢了。
     ImageIpsStatus.restore(store.savedImageIps, store.savedImageIpsAt)
+    // 上次那张测速图先顶上：首屏还没拼出图之前就能开测。
+    ImageHosts.noteProbeUrl(store.savedProbeUrl)
 
     // 这一轮全量测完之前，先把上一轮的结果验一遡：能通的立刻顶上，不通的当场剔掉。
     // 只验上轮最快的那几台，不拖全量：全量验一遍跟整轮扫描没区别了。
     val lastRound = store.savedImageIps.take(CARRY_OVER)
-    if (preferences.imageIps && lastRound.isNotEmpty()) {
+    val carryProbeUrl = imageProbeUrl()
+    if (preferences.imageIps && lastRound.isNotEmpty() && carryProbeUrl != null) {
         val verified = runCatching {
             probeImageIps(
                 candidates = lastRound,
                 limit = POOL_SIZE,
                 thresholdMs = FAST_MS,
-                host = imageProbeHost(),
+                url = carryProbeUrl,
             )
         }.getOrDefault(emptyList())
         if (verified.isNotEmpty()) {
@@ -110,6 +129,14 @@ internal suspend fun keepImageIpsFresh() {
             // 开关关着：不测、也不用优选结果，只用官方下发地址（设置页随时能开回来）。
             ImageIps.updateEnabled(false)
             ImageIps.preferOfficialFirst()
+            ImageIpsStatus.off()
+            delay(IDLE_MS)
+            continue
+        }
+        val probeUrl = imageProbeUrl()
+        if (probeUrl == null) {
+            // 手上还没有任何一张真实图片的地址：这一轮不测。等列表把图拼出来就有了，
+            // 中间不会太久（进主界面第一屏就在拉图）。
             ImageIpsStatus.off()
             delay(IDLE_MS)
             continue
@@ -146,7 +173,7 @@ internal suspend fun keepImageIpsFresh() {
                     // 不截断：测出多少台可用就收多少台。
                     limit = candidates.size,
                     thresholdMs = FAST_MS,
-                    host = imageProbeHost(),
+                    url = probeUrl,
                     onProgress = { tested, _, fastest ->
                         ImageIpsStatus.progress(tested = tested, fastestMs = fastest)
                     },
@@ -209,12 +236,8 @@ private const val INTERVAL_MS = 30 * 60 * 1000L
 private const val RETRY_MS = 60 * 1000L
 
 /**
- * 测速打哪个域名：优先用 `/init` 下发的图床（`imageServer` 的 host），拿不到就退回默认的
- * `s3.picacomic.com`。只取 host —— 探针打的是根路径，不要 `/static/` 那截。
+ * 测速打哪张图：`ImageHosts.probeUrl`，也就是接口拼出来的第一张真实图床图片。
+ *
+ * 没有就返回 null，调用方整轮跳过 —— 不拿别的地址凑数。
  */
-private fun imageProbeHost(): String =
-    ImageHosts.server
-        ?.substringAfter("://")
-        ?.substringBefore('/')
-        ?.takeIf { it.isNotBlank() }
-        ?: DEFAULT_IMAGE_PROBE_HOST
+private fun imageProbeUrl(): String? = ImageHosts.probeUrl
