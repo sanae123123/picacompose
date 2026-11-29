@@ -4,6 +4,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.picacompose.picaapi.CloudflareIps
+import com.picacompose.picaapi.DEFAULT_IMAGE_PROBE_HOST
 import com.picacompose.picaapi.ImageIps
 import com.picacompose.picaapi.probeImageIps
 import com.picacompose.picaapi.resolveViaHttpDns
@@ -84,7 +85,12 @@ internal suspend fun keepImageIpsFresh() {
     val lastRound = store.savedImageIps.take(CARRY_OVER)
     if (preferences.imageIps && lastRound.isNotEmpty()) {
         val verified = runCatching {
-            probeImageIps(candidates = lastRound, limit = POOL_SIZE, thresholdMs = FAST_MS)
+            probeImageIps(
+                candidates = lastRound,
+                limit = POOL_SIZE,
+                thresholdMs = FAST_MS,
+                host = imageProbeHost(),
+            )
         }.getOrDefault(emptyList())
         if (verified.isNotEmpty()) {
             ImageIps.updatePreferred(verified)
@@ -140,6 +146,7 @@ internal suspend fun keepImageIpsFresh() {
                     // 不截断：测出多少台可用就收多少台。
                     limit = candidates.size,
                     thresholdMs = FAST_MS,
+                    host = imageProbeHost(),
                     onProgress = { tested, _, fastest ->
                         ImageIpsStatus.progress(tested = tested, fastestMs = fastest)
                     },
@@ -200,3 +207,14 @@ private const val INTERVAL_MS = 30 * 60 * 1000L
 
 /** 全都没测出来时别等 15 分钟，1 分钟后换个时间点再试。 */
 private const val RETRY_MS = 60 * 1000L
+
+/**
+ * 测速打哪个域名：优先用 `/init` 下发的图床（`imageServer` 的 host），拿不到就退回默认的
+ * `s3.picacomic.com`。只取 host —— 探针打的是根路径，不要 `/static/` 那截。
+ */
+private fun imageProbeHost(): String =
+    ImageHosts.server
+        ?.substringAfter("://")
+        ?.substringBefore('/')
+        ?.takeIf { it.isNotBlank() }
+        ?: DEFAULT_IMAGE_PROBE_HOST

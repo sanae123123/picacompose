@@ -16,15 +16,6 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.time.TimeSource
 
-/**
- * 探测目标：Cloudflare 边缘的 trace 端点。
- *
- * 挑它的理由：不要鉴权（不会因为没带签名返回 401，也不会蹭到业务限流），返回两百多字节，
- * 但走的是完整的「解析 → TCP → TLS → HTTP → 收完响应体」。比 HEAD 根路径那种只看首字节、
- * 还可能被边缘直接挡回去的探法真实得多。
- */
-private const val PROBE_URL = "https://picaapi.picacomic.com/cdn-cgi/trace"
-
 /** 单台多久算不通。国内连 Cloudflare 有时要三四秒，2.5 秒会把能用的误刹掉。 */
 private const val PROBE_TIMEOUT_MS = 5_000L
 
@@ -38,21 +29,23 @@ private val probeClient = OkHttpClient.Builder()
     .build()
 
 /**
- * 拿单台地址去试一次，能用就返回耗时（毫秒），不能用返回 null。
+ * 拿单台地址去试一次：钉死 DNS 之后对图床域名发 `HEAD`，能用就返回耗时（毫秒），不能用返回 null。
  *
- * 403 是 Cloudflare 对「直连 IP、SNI 没配到这块 zone」的拒绝，这种地址放池子里只会拖慢加载；
- * 000（连不上 / 握手失败）自然也是 null。
+ * 路径必须是 `/cdn-cgi/trace` —— 这是 Cloudflare 边缘自己生成的响应，不回源，几十字节。
+ * 换成图床根路径的话每次都要回源，实测能差一个数量级（几百 ms 对几十 ms），测出来的
+ * 就不是「这台边缘离你多近」，而是「源站今天忙不忙」。
+ *
+ * 不看状态码：只要 `execute()` 拿到响应头，就说明 TCP 通了、TLS 握手和证书都对；
+ * 假地址会在握手阶段抛异常，自然记成不通。
  */
-private fun probeOne(ip: String): Long? = runCatching {
+private fun probeOne(ip: String, host: String): Long? = runCatching {
     val address = InetAddress.getByName(ip)
     // DNS 直接钉死成这一台：TLS 的 SNI / 证书仍按域名算，换的只是 TCP 目标。
     val client = probeClient.newBuilder().dns(Dns { listOf(address) }).build()
-    val request = Request.Builder().url(PROBE_URL).get().build()
+    val request = Request.Builder().url("https://$host/cdn-cgi/trace").head().build()
     val start = TimeSource.Monotonic.markNow()
-    client.newCall(request).execute().use { response ->
-        if (!response.isSuccessful) return null
-        // 真把响应体收下来：只发不收的话测到的只是首字节，不是这条地址能不能把东西拉完。
-        response.body.byteStream().readBytes()
+    client.newCall(request).execute().use {
+        // body 一字节都不读：探针要的只是「这条地址通不通、往返多快」。
         start.elapsedNow().inWholeMilliseconds
     }
 }.getOrNull()
@@ -64,6 +57,7 @@ actual suspend fun probeImageIps(
     candidates: List<String>,
     limit: Int,
     thresholdMs: Long,
+    host: String,
     onProgress: ((tested: Int, total: Int, fastestMs: Long?) -> Unit)?,
     onHit: ((ip: String, latencyMs: Long) -> Unit)?,
 ): List<String> = withContext(Dispatchers.IO) {
@@ -74,7 +68,7 @@ actual suspend fun probeImageIps(
     val results = coroutineScope {
         unique.map { ip ->
             async {
-                val elapsed = gate.withPermit { probeOne(ip) }
+                val elapsed = gate.withPermit { probeOne(ip, host) }
                 val tested = done.incrementAndGet()
                 if (elapsed != null) {
                     fastest.updateAndGet { old -> minOf(old, elapsed) }

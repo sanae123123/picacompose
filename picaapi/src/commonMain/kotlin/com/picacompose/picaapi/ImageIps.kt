@@ -170,10 +170,16 @@ object ImageIps {
 }
 
 /**
- * 测一遍 [candidates]，按「TLS 握手 + 首个响应」的耗时从快到慢返回前 [limit] 个。
+ * 测一遍 [candidates]，按「建连 + TLS 握手 + 响应头」的耗时从快到慢返回前 [limit] 个。
  *
- * 做法是拿每台地址当 DNS 解析结果去 `HEAD` 一次接口根路径：能过 TLS 且不是 Cloudflare 的
- * 「禁止直连 IP」（403）就算可用；IPv6 地址在没有 v6 出口的设备上会直接失败，不影响 v4。
+ * 拿每台地址当 DNS 解析结果，对图床域名 [host] 的 `/cdn-cgi/trace` 发一次 `HEAD`：能过 TLS、
+ * 拿到响应头就算可用。不读响应体 —— 探针不该为一张图耗流量，也不该被图的大小拖慢，要的只是
+ * 这条地址通不通、往返多快。路径选 trace 是因为它由 Cloudflare 边缘直接生成、不回源；换成
+ * 图床根路径就要回源，测出来的是源站负载而不是边缘距离。IPv6 地址在没有 v6 出口的设备上会
+ * 直接失败，不影响 v4。
+ *
+ * 打的是图床而不是接口域名：这套 IP 池最终是给图片用的，接口和图床虽然同属 Cloudflare，
+ * 源站不一定是一套，测图片就该测图片那条路。
  *
  * 耗时在 [thresholdMs] 以内的算「快」，优先从里面取；不够 [limit] 个时用剩下的按延迟补满，
  * 免得某条网络整体偏慢时把池子清空。全部失败返回空列表，调用方保留原来的池子。
@@ -183,6 +189,10 @@ expect suspend fun probeImageIps(
     candidates: List<String>,
     limit: Int = 10,
     thresholdMs: Long = 500,
+    host: String = DEFAULT_IMAGE_PROBE_HOST,
     onProgress: ((tested: Int, total: Int, fastestMs: Long?) -> Unit)? = null,
     onHit: ((ip: String, latencyMs: Long) -> Unit)? = null,
 ): List<String>
+
+/** 探针默认打哪个图床域名；调用方拿到 `/init` 下发的 imageServer 后可以换掉。 */
+const val DEFAULT_IMAGE_PROBE_HOST = "s3.picacomic.com"
