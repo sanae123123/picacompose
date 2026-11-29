@@ -91,6 +91,7 @@ import com.picacompose.data.pica
 import com.picacompose.data.OfflineImageKey
 import com.picacompose.data.OfflineLibrary
 import com.picacompose.picaapi.imageResponseStartedAt
+import com.picacompose.picaapi.picaLog
 import com.picacompose.picaapi.model.Episode
 import com.picacompose.ui.components.PicaGlyph
 import com.picacompose.ui.components.PicaIcon
@@ -732,7 +733,14 @@ private fun ReaderPage(
             .build()
     }
     LaunchedEffect(model, state, retryTick) {
-        if (state !is AsyncImagePainter.State.Loading && state !is AsyncImagePainter.State.Empty) return@LaunchedEffect
+        if (state !is AsyncImagePainter.State.Loading && state !is AsyncImagePainter.State.Empty) {
+            // 图到底等了几秒。倒计时是纯展示，不该影响出图 —— 这条日志就是为了能对着数
+            // 验证这一点：如果每张都恰好是 5 秒往上，那问题在排队，不在倒计时。
+            if (state is AsyncImagePainter.State.Success) {
+                picaLog("PicaImage", "出图 ${elapsed + 1}s")
+            }
+            return@LaunchedEffect
+        }
         elapsed = 0
         while (true) {
             delay(1_000)
