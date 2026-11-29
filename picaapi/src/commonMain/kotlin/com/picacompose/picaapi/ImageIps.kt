@@ -104,7 +104,9 @@ object ImageIps {
     /** 登记一个图床主机名（不带协议和路径），让图片 DNS 把它也钉到池子上。 */
     fun updateImageHosts(hosts: Collection<String>) {
         val next = hosts.mapNotNull { it.trim().lowercase().takeIf(String::isNotEmpty) }.toSet()
-        if (next.isNotEmpty()) extraHosts = extraHosts + next
+        if (next.isEmpty()) return
+        extraHosts = extraHosts + next
+        picaLog("PicaImage", "登记图床主机 $next（当前白名单 $extraHosts）")
     }
 
     /** 这个主机名该不该按本池钉地址。 */
@@ -233,18 +235,40 @@ object ImageIps {
      * 免得连接随机跳来跳去把缓存打散。
      */
     fun ordered(): List<String> {
-        val base = when {
-            !enabled -> (httpDns + official + SEEDS_V4 + SEEDS_V6).distinct()
-            preferredActive -> (preferred + httpDns + official + SEEDS_V4 + SEEDS_V6).distinct()
+        // 分成「该优先的那一段」和「兜底段」，轮换只在优先段里做。
+        //
+        // 原来是对整份列表取模轮换，于是 `turn` 一累加到优先段的长度（正好是池子大小十台），
+        // 第一位就落到兜底段去了 —— 兜底段是 HttpDNS 和 `/init` 下发的那几台，恰恰是被
+        // 污染、延迟两秒多的地址。阅读器十路竞速每路都建新连接、每建一次 `turn` 加一，
+        // 十路下来正好把整段优先地址转完、直接转进兜底段，越竞速越慢，就是这么来的。
+        val head: List<String>
+        val tail: List<String>
+        when {
+            !enabled -> {
+                head = emptyList()
+                tail = (httpDns + official + SEEDS_V4 + SEEDS_V6).distinct()
+            }
+            preferredActive && preferred.isNotEmpty() -> {
+                head = preferred
+                // 兜底段里把已经在优先段的剔掉，免得同一台出现两次。
+                tail = (httpDns + official + SEEDS_V4 + SEEDS_V6).filterNot { it in preferred }.distinct()
+            }
             // 还没测完：下发的排第一，HttpDNS 第二，上次那份优选只当兜底。
-            else -> (official + httpDns + preferred + SEEDS_V4 + SEEDS_V6).distinct()
+            else -> {
+                head = official
+                tail = (httpDns + preferred + SEEDS_V4 + SEEDS_V6).filterNot { it in official }.distinct()
+            }
         }
-        if (base.size <= 1) return base
-        val offset = ((turn % base.size) + base.size) % base.size
-        val rotated = if (offset == 0) base else base.drop(offset) + base.take(offset)
+        val rotatedHead = if (head.size <= 1) {
+            head
+        } else {
+            val offset = ((turn % head.size) + head.size) % head.size
+            head.drop(offset) + head.take(offset)
+        }
+        val base = (rotatedHead + tail).distinct()
         // 降级过的那几台排到最后：还在池子里，只是不再抢第一位。
         pruneDemoted()
-        return rotated.filterNot { demoted.containsKey(it) } + rotated.filter { demoted.containsKey(it) }
+        return base.filterNot { demoted.containsKey(it) } + base.filter { demoted.containsKey(it) }
     }
 
     /** 内置种子全量，给调试页看池子构成用（不参与优选排序）。 */

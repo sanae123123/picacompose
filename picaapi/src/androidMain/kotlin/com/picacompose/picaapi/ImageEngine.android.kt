@@ -5,6 +5,27 @@ import io.ktor.client.engine.okhttp.OkHttp
 import okhttp3.Dns
 import java.net.InetAddress
 import java.net.UnknownHostException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * 图片这条链路排障用的日志桩。
+ *
+ * 走 `println` 而不是 `NetworkLog`：`NetworkLog` 只活在应用内存里，出问题时人得先打开设置页
+ * 才能看；而这条链路真正需要的是「事后从 logcat 里捞」，`logcat -s System.out` 就能拿到。
+ * 打太密会淹掉别的日志，所以每次运行前 [DNS_LOG_FIRST] 条全打，之后按 [DNS_LOG_EVERY] 抽样。
+ */
+internal fun netLog(message: String) {
+    picaLog("PicaNet", message)
+}
+
+private val dnsCalls = AtomicInteger()
+
+/** 前多少条 DNS 日志无条件打。 */
+private const val DNS_LOG_FIRST = 40
+
+/** 超过之后每多少条打一条。 */
+private const val DNS_LOG_EVERY = 20
 
 /**
  * 图片请求专用的 DNS：picacomic 的域名按 [ImageIps] 的顺序钉地址，系统解析出来的排在后面兜底。
@@ -24,11 +45,17 @@ private class ImageDns : Dns {
         ?: runCatching { InetAddress.getByName(ip) }.getOrNull()?.also { cache[ip] = it }
 
     override fun lookup(hostname: String): List<InetAddress> {
+        val nth = dnsCalls.incrementAndGet()
+        val chatty = nth <= DNS_LOG_FIRST || nth % DNS_LOG_EVERY == 0
         // 该钉的主机有两类：picacomic.com 那一族，加上 `/init` 下发的第三方图床（见 [ImageIps.shouldPin]）。
         // 只认后缀的那版把后者全漏了，于是池子里测出来的地址一张图都没用上。
-        if (!ImageIps.shouldPin(hostname)) return Dns.SYSTEM.lookup(hostname)
+        if (!ImageIps.shouldPin(hostname)) {
+            if (chatty) netLog("dns 未钉 $hostname（池子对它无效）")
+            return Dns.SYSTEM.lookup(hostname)
+        }
         val pooled = ImageIps.ordered().mapNotNull(::address)
         if (pooled.isEmpty()) {
+            if (chatty) netLog("dns 池子空 $hostname，退回系统解析")
             val system = runCatching { Dns.SYSTEM.lookup(hostname) }.getOrDefault(emptyList())
             if (system.isEmpty()) throw UnknownHostException("Unable to resolve host \"$hostname\"")
             return system
@@ -43,7 +70,9 @@ private class ImageDns : Dns {
         val start = (turn.getAndIncrement() % spread + spread) % spread
         val rotated = pooled.drop(start) + pooled.take(start)
         // OkHttp 按顺序试，第一台就是这次新连接的实际目标；连接复用时不会再走到这儿。
-        NetworkLog.record("图片", rotated.firstOrNull()?.hostAddress)
+        val head = rotated.firstOrNull()?.hostAddress
+        NetworkLog.record("图片", head)
+        if (chatty) netLog("dns 钉 $hostname -> $head（共 ${pooled.size} 台，可用 $live，铺开 $spread，第 $nth 次）")
         // 系统解析出来的地址排在最后兜底：被污染时连过去只会超时，不能放前面。
         val system = runCatching { Dns.SYSTEM.lookup(hostname) }.getOrDefault(emptyList())
         return (rotated + system).distinctBy { it.hostAddress }
@@ -57,6 +86,16 @@ actual fun imageEngine(): HttpClientEngine? = OkHttp.create {
     config {
         dns(ImageDns())
         dispatcher(unlimitedDispatcher())
+        // 超时配在 OkHttp 这一层，不靠上层的协程取消。
+        //
+        // 实测 `withTimeoutOrNull(5_000)` 掐不断 Coil 手里的连接：一个五秒的判断窗口能拖成
+        // 二十秒才打日志，界面上一直是转圈。协程取消要等下游走到调度点才生效，而阻塞在
+        // socket 读上时那个点迟迟不来 —— 网络栈自己的超时反而是硬约束。
+        //
+        // 不给 callTimeout：整图几兆、慢网下要下几十秒，按总量掐会把能下完的图掐死。
+        // connect 短一点（连不上就是连不上），read 给八秒（两块数据之间的正常停顿远小于它）。
+        connectTimeout(4, TimeUnit.SECONDS)
+        readTimeout(8, TimeUnit.SECONDS)
         // 图床按 image-quality 头决定返回的尺寸（官方就是这么做的）。
         // 图床域名和接口不同，这个头得由图片这条链路自己带上。
         addInterceptor { chain ->

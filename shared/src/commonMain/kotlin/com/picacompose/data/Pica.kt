@@ -42,7 +42,14 @@ suspend fun applyPicaRoute(line: PicaLine, ips: List<String>) {
     ImageIps.updateOfficial(live)
     ImageIps.updatePreferred(RouteStore().savedImageIps)
     ImageIps.updateEnabled(LinePreferences().imageIps)
-    ImageIps.preferOfficialFirst()
+    // 这里是「该不该回到官方源优先」的唯一分寸所在。
+    //
+    // 原来无条件重置，于是优选刚测完刚把排名顶到第一位，只要有一次客户端重建（换线、改
+    // 设置、`/init` 回来、App 切回来重连）就被打回官方那份下发地址 —— 而下发的
+    // `route.dnsIps` 常常只有一台、延迟两秒多。结果就是后台那轮测速白测，图片一直挂在
+    // 那一台上。有空档的兜底仍然需要（冷启动、优选整个失败时总得有地址可用），所以只在
+    // 手上确实没有一份实测结果时才回官方优先。
+    if (ImageIps.preferred.isEmpty()) ImageIps.preferOfficialFirst()
     // 画质也一样：接口头跟着新客户端走，图片拦截器读的是同一份全局值。
     val quality = ImageQuality.fromIndex(LinePreferences().imageQuality)
     ImageQualitySetting.current = quality

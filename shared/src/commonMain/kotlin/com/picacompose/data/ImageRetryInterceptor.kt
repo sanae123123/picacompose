@@ -3,6 +3,7 @@ package com.picacompose.data
 import coil3.intercept.Interceptor
 import coil3.network.HttpException
 import com.picacompose.picaapi.ImageIps
+import com.picacompose.picaapi.picaLog
 import com.picacompose.picaapi.NetworkLog
 import coil3.request.ErrorResult
 import coil3.request.ImageResult
@@ -13,7 +14,9 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TimeMark
@@ -117,15 +120,19 @@ internal class ImageRetryInterceptor : Interceptor {
         // 路数按池子里「没被降级」的台数收：刚有一屏图卡过、前十台被推走八台的时候，
         // 还硬开十路就等于让八路去打必定超时的地址。
         val copies = minOf(READER_RACE_COPIES, ImageIps.liveCount().coerceAtLeast(1))
+        // 全局只放几张图同时竞速：一屏十来张图各开十路，就是一百多条连接同时打同一个图床，
+        // 结果往往是被边缘限流、十路全部快速失败 —— 越急越出不来。
         val jobs = List(copies) {
             launch {
-                val result = runCatching {
-                    chain.withRequest(chain.request).proceed()
-                }.getOrNull()
+                val outcome = runCatching {
+                    raceSlots.withPermit { chain.withRequest(chain.request).proceed() }
+                }
+                outcome.exceptionOrNull()?.let { log("race fail ${chain.size} ${it.describe()}") }
                 // null = 这一路没拿到图（连不上、超时、被取消都算），交给下面统一数。
-                outcomes.trySend(result as? SuccessResult)
+                outcomes.trySend(outcome.getOrNull() as? SuccessResult)
             }
         }
+        log("race start copies=$copies url=${chain.request.data}")
         var tried = 0
         var winner: ImageResult? = null
         val raced = withTimeoutOrNull(READER_RACE_WINDOW_MS) {
@@ -180,16 +187,17 @@ internal class ImageRetryInterceptor : Interceptor {
             val alt = attempt(chain) { chain.request.newBuilder().data(candidate).build() }
             if (alt is SuccessResult) return alt
         }
-        log("failed ${elapsed}ms $url -> ${error.throwable}")
+        log("failed ${elapsed}ms ${error.throwable?.describe() ?: "null"} $url")
         NetworkLog.event("图片", "加载失败 ${elapsed} ms（${code ?: "网络"}）")
         return error
     }
 
     private suspend inline fun attempt(
         chain: Interceptor.Chain,
-        request: () -> coil3.request.ImageRequest,
+        crossinline request: () -> coil3.request.ImageRequest,
     ): ImageResult? = runCatching {
-        chain.withRequest(request()).proceed()
+        // 再兜一道时间闸：这一趟只是「换条路试试」，不该比 main 那条更久。
+        withTimeoutOrNull(ATTEMPT_TIMEOUT_MS) { chain.withRequest(request()).proceed() }
     }.getOrNull()
 
     private companion object {
@@ -197,6 +205,9 @@ internal class ImageRetryInterceptor : Interceptor {
 
         /** 超过这个耗时就算慢图，只记日志不重试。 */
         const val SLOW_MS = 5_000L
+
+        /** 补刀那几趟各自的上限：它们只是「另找一条路」，不该比主路更久。 */
+        const val ATTEMPT_TIMEOUT_MS = 20_000L
 
         /** 列表那些图挂多久算「卡住」：超了就换路重拉。 */
         const val STALL_WINDOW_MS = 9_000L
@@ -268,5 +279,23 @@ internal fun alternateImageUrls(url: String): List<String> {
 
 /** 只在 logcat 里留痕：图片这条链路出问题时，光看界面分不清是解析、连接还是解码卡住。 */
 private fun log(message: String) {
-    println("PicaImage: $message")
+    picaLog("PicaImage", message)
+}
+
+/**
+ * 同时允许几张图在竞速。
+ *
+ * 一屏图是并发拉的，每张卡住的都会各开十路。十来张一起卡就是一百多条连接同时打同一个
+ * 图床域名 —— 边缘多半直接限流，十路全部快速失败，然后判定「整条线路不行」去换线，
+ * 换完还是同样的打法，越换越糟。限成三张，剩下的排队，总并发压在三十条以内。
+ */
+private val raceSlots = Semaphore(RACE_SLOTS)
+
+private const val RACE_SLOTS = 3
+
+/** 异常压成一行：类名 + 消息，够分辨「连不上 / 超时 / 被取消」就行。 */
+private fun Throwable.describe(): String {
+    val name = this::class.simpleName ?: "Throwable"
+    val detail = message?.replace('\n', ' ')?.take(80)
+    return if (detail.isNullOrEmpty()) name else "$name: $detail"
 }

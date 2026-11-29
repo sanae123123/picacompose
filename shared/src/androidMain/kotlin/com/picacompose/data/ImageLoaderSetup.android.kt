@@ -7,6 +7,7 @@ import coil3.disk.DiskCache
 import coil3.memory.MemoryCache
 import coil3.network.ktor3.KtorNetworkFetcherFactory
 import com.picacompose.picaapi.imageEngine
+import com.picacompose.picaapi.picaLog
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.HttpTimeout
 import okio.Path.Companion.toOkioPath
@@ -22,7 +23,11 @@ import okio.Path.Companion.toOkioPath
  * 退出后重进同一个本子，图片请求从 103 条掉到 24 条（`Network-Protocol.md` §10.8.7）—— 就是这层。
  */
 fun setupImageLoader(context: Context) {
-    val engine = imageEngine() ?: return
+    val engine = imageEngine()
+    // 桩：注册失败会静默退回 Coil 自带的 fetcher（系统 DNS），界面上完全看不出来，
+    // 事后只能靠这一行区分「钉了但慢」和「压根没钉」。
+    picaLog("PicaImage", "imageLoader engine=${if (engine == null) "null（退回系统 DNS）" else "自建"}")
+    if (engine == null) return
     val app = context.applicationContext
     SingletonImageLoader.setSafe {
         ImageLoader.Builder(app)

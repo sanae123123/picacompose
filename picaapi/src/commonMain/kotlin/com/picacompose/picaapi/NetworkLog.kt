@@ -35,7 +35,7 @@ object NetworkLog {
     private fun add(purpose: String, text: String) {
         val entry = Entry(purpose, text)
         entries = (listOf(entry) + entries).take(LIMIT)
-        println("PicaNet: $entry")
+        picaLog("PicaNet", entry.toString())
     }
 
     fun snapshot(): List<Entry> = entries
