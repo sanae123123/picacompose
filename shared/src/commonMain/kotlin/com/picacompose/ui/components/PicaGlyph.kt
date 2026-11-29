@@ -5,6 +5,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.ArrowForward
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Category
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
@@ -33,6 +34,7 @@ import androidx.compose.material.icons.outlined.ThumbUp
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material.icons.rounded.ArrowForward as RoundedArrowForward
+import androidx.compose.material.icons.rounded.Add as RoundedAdd
 import androidx.compose.material.icons.rounded.Category as RoundedCategory
 import androidx.compose.material.icons.rounded.Check as RoundedCheck
 import androidx.compose.material.icons.rounded.Close as RoundedClose
@@ -75,7 +77,7 @@ import androidx.compose.ui.unit.dp
  */
 enum class PicaIcon {
     Mail, Back, Lock, Person, Eye, EyeOff, ArrowRight, Logout, Home, Grid, Gamepad, Gear, CheckIn, Notice, Like, Edit,
-    Menu, Check, Sort, Star, Close, Search, Filter, Speed, Bolt, Shield, Download, Export, Help,
+    Menu, Check, Sort, Star, Close, Search, Filter, Speed, Bolt, Shield, Download, Export, Help, Plus,
 }
 
 internal fun PicaIcon.vector(filled: Boolean): ImageVector = when (this) {
@@ -108,6 +110,7 @@ internal fun PicaIcon.vector(filled: Boolean): ImageVector = when (this) {
     PicaIcon.Download -> if (filled) Icons.Rounded.RoundedDownload else Icons.Outlined.Download
     PicaIcon.Export -> if (filled) Icons.Rounded.RoundedIosShare else Icons.Outlined.IosShare
     PicaIcon.Help -> if (filled) Icons.Rounded.RoundedHelpOutline else Icons.Outlined.HelpOutline
+    PicaIcon.Plus -> if (filled) Icons.Rounded.RoundedAdd else Icons.Outlined.Add
 }
 
 @Composable

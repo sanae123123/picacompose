@@ -52,6 +52,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.picacompose.data.HiddenSections
+import com.picacompose.data.CustomCategories
 import com.picacompose.data.SectionOrder
 import com.picacompose.data.pica
 import com.picacompose.picaapi.model.Category
@@ -61,6 +62,7 @@ import com.picacompose.ui.components.PicaGlyph
 import com.picacompose.ui.components.PicaIcon
 import com.picacompose.ui.components.PicaImage
 import com.picacompose.ui.components.PicaTextButton
+import com.picacompose.ui.components.PicaTextField
 import com.picacompose.ui.components.rememberDialogPop
 import kotlin.math.roundToInt
 import com.picacompose.ui.components.url
@@ -191,6 +193,8 @@ fun CategoriesContent(
     var showHiddenPanel by remember { mutableStateOf(false) }
     // 「分区排序」面板开着没有。
     var showSortPanel by remember { mutableStateOf(false) }
+    // 「自定义分类」面板开着没有。
+    var showCustomPanel by remember { mutableStateOf(false) }
     // 数据放在外层（[CategoriesState]），整页开开关关、栏与栏之间来回切都不重拉。
     LaunchedEffect(state) { state.ensureLoaded() }
 
@@ -279,6 +283,13 @@ fun CategoriesContent(
                             tint = MiuixTheme.colorScheme.onSurfaceSecondary,
                         )
                     }
+                    PicaIconButton(onClick = { showCustomPanel = true }) {
+                        PicaGlyph(
+                            icon = PicaIcon.Plus,
+                            modifier = Modifier.size(18.dp),
+                            tint = MiuixTheme.colorScheme.onSurfaceSecondary,
+                        )
+                    }
                 },
             )
             Spacer(Modifier.height(12.dp))
@@ -333,6 +344,10 @@ fun CategoriesContent(
             categories = state.categories.orEmpty(),
             onDismiss = { showSortPanel = false },
         )
+    }
+
+    if (showCustomPanel) {
+        CustomCategoriesDialog(onDismiss = { showCustomPanel = false })
     }
 }
 
@@ -650,4 +665,105 @@ private fun CategoryCard(
             }
         }
     }
+}
+
+/**
+ * 「自定义分类」面板：自己起名字、填搜索词，攒一批常用的搜法。
+ *
+ * 名字是唯一键，重名就覆盖原来那条；右边叉掉直接删。存本机，不上报。
+ * 关键词先空着也行，等真要点开搜的时候再补。
+ */
+@Composable
+private fun CustomCategoriesDialog(
+    onDismiss: () -> Unit,
+) {
+    val colors = MiuixTheme.colorScheme
+    val pop = rememberDialogPop(onDismiss)
+    var name by remember { mutableStateOf("") }
+    var query by remember { mutableStateOf("") }
+    val canAdd = CustomCategories.isNameUsable(name)
+
+    PicaAlertDialog(
+        onDismissRequest = pop::dismiss,
+        pop = pop,
+        title = { Text("自定义分类") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+            ) {
+                if (CustomCategories.items.isEmpty()) {
+                    Text(
+                        text = "还没有自定义分类。起个名字、填个搜索词，加一条试试。",
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = colors.onSurfaceSecondary,
+                    )
+                } else {
+                    CustomCategories.items.forEach { item ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = item.name,
+                                    style = MiuixTheme.textStyles.body1,
+                                    color = colors.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                if (item.query.isNotBlank()) {
+                                    Text(
+                                        text = item.query,
+                                        style = MiuixTheme.textStyles.footnote1,
+                                        color = colors.onSurfaceSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                            PicaIconButton(onClick = { CustomCategories.remove(item.name) }) {
+                                PicaGlyph(
+                                    icon = PicaIcon.Close,
+                                    modifier = Modifier.size(16.dp),
+                                    tint = colors.onSurfaceSecondary,
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(14.dp))
+                PicaTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    placeholder = "分类名称",
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(8.dp))
+                PicaTextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    placeholder = "搜索关键词",
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(Modifier.height(10.dp))
+                PicaTextButton(
+                    onClick = {
+                        if (!CustomCategories.isNameUsable(name)) return@PicaTextButton
+                        CustomCategories.add(name, query)
+                        name = ""
+                        query = ""
+                    },
+                    enabled = canAdd,
+                ) {
+                    Text("添加")
+                }
+            }
+        },
+        confirmButton = { PicaTextButton(onClick = pop::dismiss) { Text("完成") } },
+    )
 }
