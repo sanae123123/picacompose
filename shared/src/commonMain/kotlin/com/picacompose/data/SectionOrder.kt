@@ -40,6 +40,13 @@ object SectionOrder {
         }
     }
 
+    /** 把 [key] 挪到最前面；不在记录里就插到 [keys] 头上，顺手落盘。 */
+    fun prepend(key: String) {
+        if (key.isBlank() || keys.firstOrNull() == key) return
+        keys = listOf(key) + keys.filterNot { it == key }
+        save()
+    }
+
     /** 把第 [from] 项挪到第 [to] 项，顺手落盘。 */
     fun move(from: Int, to: Int) {
         if (from == to || from !in keys.indices || to !in keys.indices) return

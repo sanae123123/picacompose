@@ -89,9 +89,7 @@ internal fun categoryTileKey(category: Category): String {
 }
 
 /** 自定义分类在列表里的 id 前缀：靠它把「自己加的」和服务端下发的分开。 */
-private const val CUSTOM_CATEGORY_PREFIX = "custom:"
-
-private fun isCustomCategoryId(id: String): Boolean = id.startsWith(CUSTOM_CATEGORY_PREFIX)
+private fun isCustomCategoryId(id: String): Boolean = id.startsWith(CustomCategories.ID_PREFIX)
 
 /**
  * 把一条自定义分类伪装成 [Category]，好跟服务端分区共用一个卡片和网格。
@@ -99,7 +97,7 @@ private fun isCustomCategoryId(id: String): Boolean = id.startsWith(CUSTOM_CATEG
  * 名字当标题、搜索词当描述；没有服务端下发的那张缩略图，封面那块交给调用方自己画。
  */
 private fun CustomCategory.asCategory(): Category = Category(
-    id = CUSTOM_CATEGORY_PREFIX + name,
+    id = CustomCategories.keyOf(name),
     title = name,
     description = query.ifBlank { null },
     thumb = null,

@@ -32,9 +32,20 @@ object CustomCategories {
         val cleanName = name.trim()
         if (cleanName.isEmpty()) return
         val cleanQuery = query.trim()
-        items = items.filterNot { it.name == cleanName } + CustomCategory(cleanName, cleanQuery)
+        // 新加的顶到最前面：列表和排序记录都按这个来。
+        items = listOf(CustomCategory(cleanName, cleanQuery)) + items.filterNot { it.name == cleanName }
+        SectionOrder.prepend(keyOf(cleanName))
         save()
     }
+
+    /**
+     * 自定义分类在隐藏/排序里用的 key，跟界面上那张卡的 id 是同一个。
+     *
+     * 前缀跟服务端的 `_id` 不撞，所以两边可以共用同一套记录。
+     */
+    fun keyOf(name: String): String = ID_PREFIX + name
+
+    const val ID_PREFIX = "custom:"
 
     fun remove(name: String) {
         if (items.none { it.name == name }) return
