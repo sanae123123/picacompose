@@ -73,7 +73,9 @@ class RoutingController(
             val bootstrap = async { fetchBootstrap() }
             val doh = async { dohAddressesIfEnabled(preferences, savedIps) }
             val system = async { measure(PicaLine.System, emptyList()) }
-            val pinned = async { if (savedIps.isEmpty()) null else measure(PicaLine.PinnedFast, savedIps) }
+            // 下发地址空也要测：pinnedEngine 现在池子/种子有货就能建，
+            // 而系统解析在被污染的网络里是必然超时的那条 —— 不测就等于默认选它。
+            val pinned = async { measure(PicaLine.PinnedFast, savedIps) }
             Triple(
                 (doh.await() + bootstrap.await()?.addresses.orEmpty()).distinct(),
                 system.await(),
@@ -86,7 +88,6 @@ class RoutingController(
 
         // 首次启动（或服务端换了 IP 池）才需要用新池补测一次，平时直接复用并行结果。
         val pinnedMs = when {
-            ips.isEmpty() -> null
             !poolChanged -> savedPinnedMs
             else -> measure(PicaLine.PinnedFast, ips)
         }
@@ -104,7 +105,7 @@ class RoutingController(
         val pick = candidates.minByOrNull { it.second }?.first ?: PicaLine.System
         note = when {
             candidates.isEmpty() -> "两条线路都没通，先用线路 1 试试。"
-            ips.isEmpty() -> "没拿到下发 IP，只剩系统解析可用。"
+            ips.isEmpty() -> "没拿到下发 IP，先用内置地址顶着。"
             else -> null
         }
 
