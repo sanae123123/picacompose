@@ -954,15 +954,19 @@ private fun CustomCategoryEditor(
             },
             tags = editingQuery.tags,
             excludedTags = editingQuery.excludedTags,
+            categories = editingQuery.categories,
+            excludedCategories = editingQuery.excludedCategories,
             // 自定义分类还没有结果集，候选标签先空着，手输照样能用。
             tagSuggestions = emptyList(),
-            onApply = { newSort, newFinished, newTags, newExcluded ->
+            onApply = { newSort, newFinished, newTags, newExcluded, newCategories, newExcludedCategories ->
                 queries = queries.toMutableList().also {
                     it[editingIndex] = it[editingIndex].copy(
                         sort = newSort,
                         finished = newFinished.value,
                         tags = newTags,
                         excludedTags = newExcluded,
+                        categories = newCategories,
+                        excludedCategories = newExcludedCategories,
                     )
                 }
                 filterIndex = null

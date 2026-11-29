@@ -104,6 +104,14 @@ class SearchState {
     var excludedTags by mutableStateOf<List<String>>(emptyList())
         private set
 
+    /** 分类白名单：只要这些分类，高级搜索直接支持，本地再核一遍。 */
+    var categories by mutableStateOf<List<String>>(emptyList())
+        private set
+
+    /** 分类黑名单：这些分类不要，服务端没这参数，只能本地筛。 */
+    var excludedCategories by mutableStateOf<List<String>>(emptyList())
+        private set
+
     /** 当前关键词的结果分页；null 是还没搜。 */
     var pager by mutableStateOf<Pager<ComicSummary>?>(null)
         private set
@@ -138,7 +146,9 @@ class SearchState {
         val next = text.trim()
         if (next.isEmpty()) return
         // 搜索框自己搜就一条条件，带上当下选好的排序 / 完结 / 标签。
-        submitQueries(listOf(CustomQuery(next, sort, finished.value, tags, excludedTags)))
+        submitQueries(
+            listOf(CustomQuery(next, sort, finished.value, tags, excludedTags, categories, excludedCategories)),
+        )
     }
 
     /**
@@ -151,6 +161,19 @@ class SearchState {
         // 一条条件都没有就当一条「留空」的：进搜索页就能看到全部本子，不用先输点什么。
         val effective = clean.ifEmpty { listOf(CustomQuery("")) }
         query = effective.joinToString(" ") { it.keyword }.trim()
+        // 筛选面板只有一个：多条件混着不同筛选时显示第一条，改也是整批改。
+        effective.firstOrNull()?.let { head ->
+            sort = head.sort
+            finished = when (head.finished) {
+                true -> ComicFinished.Finished
+                false -> ComicFinished.Ongoing
+                null -> ComicFinished.All
+            }
+            tags = head.tags
+            excludedTags = head.excludedTags
+            categories = head.categories
+            excludedCategories = head.excludedCategories
+        }
         if (effective == queries && pager != null) {
             // 同一批条件再点一次不算重搜，但「从哪进来的」得跟着换。
             this.fromCustomCategory = fromCustomCategory
@@ -199,6 +222,8 @@ class SearchState {
         finished = ComicFinished.All
         tags = emptyList()
         excludedTags = emptyList()
+        categories = emptyList()
+        excludedCategories = emptyList()
         pager = null
         focusPending = false
     }
@@ -230,6 +255,24 @@ class SearchState {
         pager = pagerFor(queries)
     }
 
+    /** 换分类白名单，所有条件跟着改。 */
+    fun onCategoriesChange(value: List<String>) {
+        if (value == categories) return
+        categories = value
+        if (queries.isEmpty()) return
+        queries = queries.map { it.copy(categories = value) }
+        pager = pagerFor(queries)
+    }
+
+    /** 换分类黑名单，所有条件跟着改。 */
+    fun onExcludedCategoriesChange(value: List<String>) {
+        if (value == excludedCategories) return
+        excludedCategories = value
+        if (queries.isEmpty()) return
+        queries = queries.map { it.copy(excludedCategories = value) }
+        pager = pagerFor(queries)
+    }
+
     /**
      * 一次搜索的分页。
      *
@@ -250,6 +293,7 @@ class SearchState {
                             // 不填词就是「全部本子」：走普通列表接口，排序和完结照样带上。
                             pica.comics.list(
                                 page = page,
+                                category = condition.categories.firstOrNull(),
                                 tag = condition.tags.firstOrNull(),
                                 finished = condition.finished,
                                 sort = condition.sort,
@@ -257,6 +301,7 @@ class SearchState {
                         } else {
                             pica.comics.advancedSearch(
                                 keyword = condition.keyword,
+                                categories = condition.categories,
                                 sort = condition.sort,
                                 page = page,
                             )
@@ -283,7 +328,7 @@ class SearchState {
         )
     }
 
-    /** 一条条件的完结 / 标签在本地怎么筛。 */
+    /** 一条条件的完结 / 标签 / 分类在本地怎么筛。 */
     private fun matches(condition: CustomQuery, comic: ComicSummary): Boolean {
         val finishedOk = condition.finished == null || comic.finished == condition.finished
         val tagsOk = condition.tags.all { tag ->
@@ -292,7 +337,13 @@ class SearchState {
         val excludedOk = condition.excludedTags.none { tag ->
             comic.tags.any { it.equals(tag, ignoreCase = true) }
         }
-        return finishedOk && tagsOk && excludedOk
+        val categoriesOk = condition.categories.all { category ->
+            comic.categories.any { it.equals(category, ignoreCase = true) }
+        }
+        val categoriesExcludedOk = condition.excludedCategories.none { category ->
+            comic.categories.any { it.equals(category, ignoreCase = true) }
+        }
+        return finishedOk && tagsOk && excludedOk && categoriesOk && categoriesExcludedOk
     }
 
     /** 热搜词只问一次，没拿到就不摆那一块，不挡搜索。 */
@@ -601,13 +652,17 @@ fun SearchContent(
             finished = state.finished,
             tags = state.tags,
             excludedTags = state.excludedTags,
+            categories = state.categories,
+            excludedCategories = state.excludedCategories,
             tagSuggestions = tagSuggestions,
-            onApply = { newSort, newFinished, newTags, newExcluded ->
+            onApply = { newSort, newFinished, newTags, newExcluded, newCategories, newExcludedCategories ->
                 showFilter = false
                 state.onSortChange(newSort)
                 state.onFinishedChange(newFinished)
                 state.onTagsChange(newTags)
                 state.onExcludedTagsChange(newExcluded)
+                state.onCategoriesChange(newCategories)
+                state.onExcludedCategoriesChange(newExcludedCategories)
             },
             onDismiss = { showFilter = false },
         )

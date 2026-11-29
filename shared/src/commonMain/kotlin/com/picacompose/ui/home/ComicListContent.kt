@@ -55,6 +55,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.picacompose.data.ContentFilter
+import com.picacompose.data.pica
 import com.picacompose.data.readingProgressStore
 import com.picacompose.ui.components.PicaTextField
 import com.picacompose.picaapi.model.ComicSummary
@@ -302,7 +303,7 @@ fun ComicListContent(
             tags = tags,
             excludedTags = excludedTags,
             tagSuggestions = tagSuggestions,
-            onApply = { newSort, newFinished, newTags, newExcluded ->
+            onApply = { newSort, newFinished, newTags, newExcluded, _, _ ->
                 showFilter = false
                 onSortChange(newSort)
                 onFinishedChange(newFinished)
@@ -327,8 +328,11 @@ internal fun ComicFilterDialog(
     tags: List<String>,
     excludedTags: List<String>,
     tagSuggestions: List<String>,
-    onApply: (String?, ComicFinished, List<String>, List<String>) -> Unit,
+    onApply: (String?, ComicFinished, List<String>, List<String>, List<String>, List<String>) -> Unit,
     onDismiss: () -> Unit,
+    categories: List<String> = emptyList(),
+    excludedCategories: List<String> = emptyList(),
+    categorySuggestions: List<String> = emptyList(),
 ) {
     val colors = MiuixTheme.colorScheme
     val pop = rememberDialogPop(onDismiss)
@@ -336,24 +340,20 @@ internal fun ComicFilterDialog(
     var draftFinished by remember { mutableStateOf(finished) }
     var draftTags by remember { mutableStateOf(tags) }
     var draftExcluded by remember { mutableStateOf(excludedTags) }
-    var tagInput by remember { mutableStateOf("") }
-    // 新加的标签算「包含」还是「排除」：同一个输入框，靠这个小开关切换。
-    var excludeMode by remember { mutableStateOf(false) }
-
-    fun addTag(raw: String) {
-        val tag = raw.trim()
-        if (tag.isEmpty()) return
-        if (excludeMode) {
-            if (draftExcluded.none { it.equals(tag, ignoreCase = true) }) {
-                draftExcluded = draftExcluded + tag
-            }
-            draftTags = draftTags.filterNot { it.equals(tag, ignoreCase = true) }
-        } else {
-            if (draftTags.none { it.equals(tag, ignoreCase = true) }) draftTags = draftTags + tag
-            draftExcluded = draftExcluded.filterNot { it.equals(tag, ignoreCase = true) }
-        }
-        tagInput = ""
+    var draftCategories by remember { mutableStateOf(categories) }
+    var draftExcludedCategories by remember { mutableStateOf(excludedCategories) }
+    // 分类候选：调用方没给就自己拉一次，拿不到也不挡手输。
+    var fetchedCategories by remember { mutableStateOf<List<String>>(emptyList()) }
+    LaunchedEffect(Unit) {
+        if (categorySuggestions.isNotEmpty()) return@LaunchedEffect
+        fetchedCategories = catchingLoad { pica.meta.categories() }
+            .getOrDefault(emptyList())
+            .map { it.title }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .sorted()
     }
+    val categoryOptions = categorySuggestions.ifEmpty { fetchedCategories }
 
     PicaAlertDialog(
         onDismissRequest = pop::dismiss,
@@ -417,167 +417,44 @@ internal fun ComicFilterDialog(
                     textStyle = MiuixTheme.textStyles.footnote1,
                     spacing = 8.dp,
                 )
-                Spacer(Modifier.height(14.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = "标签筛选",
-                        style = MiuixTheme.textStyles.footnote1,
-                        color = colors.onSurfaceSecondary,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (draftTags.isNotEmpty() || draftExcluded.isNotEmpty()) {
-                        PicaTextButton(onClick = {
-                            draftTags = emptyList()
-                            draftExcluded = emptyList()
-                        }) {
-                            Text(text = "清空", style = MiuixTheme.textStyles.footnote2)
-                        }
-                    }
-                }
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = "包含的都要有，排除的都不能有。第一个「包含」走接口，其余在本地筛；标签不必是列表里出现过的。",
-                    style = MiuixTheme.textStyles.footnote2,
-                    color = colors.onSurfaceSecondary,
+                Spacer(Modifier.height(16.dp))
+                FilterTokenSection(
+                    title = "标签筛选",
+                    hint = "包含的都要有，排除的都不能有。标签不必是列表里出现过的。",
+                    placeholderInclude = "输入要包含的标签",
+                    placeholderExclude = "输入要排除的标签",
+                    suggestions = tagSuggestions,
+                    selected = draftTags,
+                    excluded = draftExcluded,
+                    onSelectedChange = { draftTags = it },
+                    onExcludedChange = { draftExcluded = it },
                 )
-                Spacer(Modifier.height(8.dp))
-                // 先选好这一条要加进哪一边，再输入 / 点标签，位置就在输入框上面，不用往下翻。
-                PicaSlidingChipRow(
-                    options = listOf("包含", "排除"),
-                    selectedIndex = if (excludeMode) 1 else 0,
-                    onSelect = { index -> excludeMode = index == 1 },
-                    textStyle = MiuixTheme.textStyles.footnote1,
-                    spacing = 8.dp,
+                Spacer(Modifier.height(16.dp))
+                FilterTokenSection(
+                    title = "分类筛选",
+                    hint = "和标签一样：包含的都要有，排除的都不能有。分类就是分类页那些名字。",
+                    placeholderInclude = "输入要包含的分类",
+                    placeholderExclude = "输入要排除的分类",
+                    suggestions = categoryOptions,
+                    selected = draftCategories,
+                    excluded = draftExcludedCategories,
+                    onSelectedChange = { draftCategories = it },
+                    onExcludedChange = { draftExcludedCategories = it },
                 )
-                Spacer(Modifier.height(8.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    PicaTextField(
-                        value = tagInput,
-                        onValueChange = { tagInput = it },
-                        singleLine = true,
-                        textStyle = MiuixTheme.textStyles.footnote1,
-                        placeholder = if (excludeMode) "输入要排除的标签" else "输入要包含的标签",
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { addTag(tagInput) }),
-                        modifier = Modifier.weight(1f),
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    PicaTextButton(onClick = { addTag(tagInput) }, enabled = tagInput.isNotBlank()) {
-                        Text(if (excludeMode) "排除" else "包含")
-                    }
-                }
-                if (draftTags.isNotEmpty()) {
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        text = "已包含",
-                        style = MiuixTheme.textStyles.footnote2,
-                        color = colors.primary,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        draftTags.forEach { tag ->
-                            PicaInputChip(
-                                selected = true,
-                                onClick = { draftTags = draftTags - tag },
-                                label = {
-                                    Text(text = tag, style = MiuixTheme.textStyles.footnote1)
-                                },
-                                trailingIcon = {
-                                    PicaGlyph(
-                                        icon = PicaIcon.Close,
-                                        modifier = Modifier.size(14.dp),
-                                        tint = colors.onSurfaceSecondary,
-                                    )
-                                },
-                            )
-                        }
-                    }
-                }
-                if (draftExcluded.isNotEmpty()) {
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        text = "已排除",
-                        style = MiuixTheme.textStyles.footnote2,
-                        color = colors.error,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        draftExcluded.forEach { tag ->
-                            PicaInputChip(
-                                selected = true,
-                                onClick = { draftExcluded = draftExcluded - tag },
-                                label = {
-                                    Text(
-                                        text = tag,
-                                        style = MiuixTheme.textStyles.footnote1,
-                                        color = colors.error,
-                                    )
-                                },
-                                trailingIcon = {
-                                    PicaGlyph(
-                                        icon = PicaIcon.Close,
-                                        modifier = Modifier.size(14.dp),
-                                        tint = colors.error,
-                                    )
-                                },
-                            )
-                        }
-                    }
-                }
-                // 快速添加：列表里出现过的标签直接点就进当前这一边，输入了字就只留对得上的。
-                val typed = tagInput.trim()
-                val remaining = tagSuggestions
-                    .filter { candidate ->
-                        (draftTags + draftExcluded).none { it.equals(candidate, ignoreCase = true) }
-                    }
-                    .filter { candidate -> typed.isEmpty() || candidate.contains(typed, ignoreCase = true) }
-                    .take(24)
-                if (remaining.isNotEmpty()) {
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        text = if (typed.isEmpty()) {
-                            "点一下加到${if (excludeMode) "排除" else "包含"}："
-                        } else {
-                            "匹配「$typed」，点一下加到${if (excludeMode) "排除" else "包含"}："
-                        },
-                        style = MiuixTheme.textStyles.footnote2,
-                        color = colors.onSurfaceSecondary,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        remaining.forEach { tag ->
-                            PicaFilterChip(
-                                selected = false,
-                                onClick = { addTag(tag) },
-                                label = {
-                                    Text(text = tag, style = MiuixTheme.textStyles.footnote1)
-                                },
-                            )
-                        }
-                    }
-                } else if (typed.isNotEmpty()) {
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = "列表里没有对得上的，点上面的「${if (excludeMode) "排除" else "包含"}」直接用「$typed」。",
-                        style = MiuixTheme.textStyles.footnote2,
-                        color = colors.onSurfaceSecondary,
-                    )
-                }
+
 
             }
         },
         confirmButton = {
             PicaTextButton(onClick = {
-                onApply(draftSort, draftFinished, draftTags, draftExcluded)
+                onApply(
+                    draftSort,
+                    draftFinished,
+                    draftTags,
+                    draftExcluded,
+                    draftCategories,
+                    draftExcludedCategories,
+                )
             }) { Text("应用") }
         },
         dismissButton = {
@@ -750,5 +627,178 @@ private fun FilterToggleRow(
         }
         Spacer(Modifier.width(10.dp))
         PicaSwitch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+/**
+ * 筛选面板里的一块「包含 / 排除」：输入框、快捷候选、已选列表都在里面。
+ *
+ * 标签和分类只是候选来源不同，交互一模一样，所以合成一个，免得写两遍还容易改漏。
+ */
+@Composable
+private fun FilterTokenSection(
+    title: String,
+    hint: String,
+    placeholderInclude: String,
+    placeholderExclude: String,
+    suggestions: List<String>,
+    selected: List<String>,
+    excluded: List<String>,
+    onSelectedChange: (List<String>) -> Unit,
+    onExcludedChange: (List<String>) -> Unit,
+) {
+    val colors = MiuixTheme.colorScheme
+    var input by remember { mutableStateOf("") }
+    // 新加的算「包含」还是「排除」：同一个输入框，靠这个小开关切换。
+    var excludeMode by remember { mutableStateOf(false) }
+
+    fun add(raw: String) {
+        val value = raw.trim()
+        if (value.isEmpty()) return
+        if (excludeMode) {
+            if (excluded.none { it.equals(value, ignoreCase = true) }) onExcludedChange(excluded + value)
+            onSelectedChange(selected.filterNot { it.equals(value, ignoreCase = true) })
+        } else {
+            if (selected.none { it.equals(value, ignoreCase = true) }) onSelectedChange(selected + value)
+            onExcludedChange(excluded.filterNot { it.equals(value, ignoreCase = true) })
+        }
+        input = ""
+    }
+
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            text = title,
+            style = MiuixTheme.textStyles.footnote1,
+            color = colors.onSurfaceSecondary,
+            modifier = Modifier.weight(1f),
+        )
+        if (selected.isNotEmpty() || excluded.isNotEmpty()) {
+            PicaTextButton(onClick = {
+                onSelectedChange(emptyList())
+                onExcludedChange(emptyList())
+            }) {
+                Text(text = "清空", style = MiuixTheme.textStyles.footnote2)
+            }
+        }
+    }
+    Spacer(Modifier.height(2.dp))
+    Text(text = hint, style = MiuixTheme.textStyles.footnote2, color = colors.onSurfaceSecondary)
+    Spacer(Modifier.height(8.dp))
+    // 先选好这一条要加进哪一边，再输入 / 点候选，位置就在输入框上面，不用往下翻。
+    PicaSlidingChipRow(
+        options = listOf("包含", "排除"),
+        selectedIndex = if (excludeMode) 1 else 0,
+        onSelect = { index -> excludeMode = index == 1 },
+        textStyle = MiuixTheme.textStyles.footnote1,
+        spacing = 8.dp,
+    )
+    Spacer(Modifier.height(8.dp))
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        PicaTextField(
+            value = input,
+            onValueChange = { input = it },
+            singleLine = true,
+            textStyle = MiuixTheme.textStyles.footnote1,
+            placeholder = if (excludeMode) placeholderExclude else placeholderInclude,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { add(input) }),
+            modifier = Modifier.weight(1f),
+        )
+        Spacer(Modifier.width(8.dp))
+        PicaTextButton(onClick = { add(input) }, enabled = input.isNotBlank()) {
+            Text(if (excludeMode) "排除" else "包含")
+        }
+    }
+    if (selected.isNotEmpty()) {
+        Spacer(Modifier.height(12.dp))
+        Text(text = "已包含", style = MiuixTheme.textStyles.footnote2, color = colors.primary)
+        Spacer(Modifier.height(6.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            selected.forEach { value ->
+                PicaInputChip(
+                    selected = true,
+                    onClick = { onSelectedChange(selected - value) },
+                    label = { Text(text = value, style = MiuixTheme.textStyles.footnote1) },
+                    trailingIcon = {
+                        PicaGlyph(
+                            icon = PicaIcon.Close,
+                            modifier = Modifier.size(14.dp),
+                            tint = colors.onSurfaceSecondary,
+                        )
+                    },
+                )
+            }
+        }
+    }
+    if (excluded.isNotEmpty()) {
+        Spacer(Modifier.height(10.dp))
+        Text(text = "已排除", style = MiuixTheme.textStyles.footnote2, color = colors.error)
+        Spacer(Modifier.height(6.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            excluded.forEach { value ->
+                PicaInputChip(
+                    selected = true,
+                    onClick = { onExcludedChange(excluded - value) },
+                    label = {
+                        Text(
+                            text = value,
+                            style = MiuixTheme.textStyles.footnote1,
+                            color = colors.error,
+                        )
+                    },
+                    trailingIcon = {
+                        PicaGlyph(
+                            icon = PicaIcon.Close,
+                            modifier = Modifier.size(14.dp),
+                            tint = colors.error,
+                        )
+                    },
+                )
+            }
+        }
+    }
+    // 快速添加：候选直接点就进当前这一边，输入了字就只留对得上的。
+    val typed = input.trim()
+    val remaining = suggestions
+        .filter { candidate -> (selected + excluded).none { it.equals(candidate, ignoreCase = true) } }
+        .filter { candidate -> typed.isEmpty() || candidate.contains(typed, ignoreCase = true) }
+        .take(24)
+    if (remaining.isNotEmpty()) {
+        Spacer(Modifier.height(10.dp))
+        Text(
+            text = if (typed.isEmpty()) {
+                "点一下加到${if (excludeMode) "排除" else "包含"}："
+            } else {
+                "匹配「$typed」，点一下加到${if (excludeMode) "排除" else "包含"}："
+            },
+            style = MiuixTheme.textStyles.footnote2,
+            color = colors.onSurfaceSecondary,
+        )
+        Spacer(Modifier.height(6.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            remaining.forEach { candidate ->
+                PicaFilterChip(
+                    selected = false,
+                    onClick = { add(candidate) },
+                    label = { Text(text = candidate, style = MiuixTheme.textStyles.footnote1) },
+                )
+            }
+        }
+    } else if (typed.isNotEmpty()) {
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "列表里没有对得上的，点上面的「${if (excludeMode) "排除" else "包含"}」直接用「$typed」。",
+            style = MiuixTheme.textStyles.footnote2,
+            color = colors.onSurfaceSecondary,
+        )
     }
 }

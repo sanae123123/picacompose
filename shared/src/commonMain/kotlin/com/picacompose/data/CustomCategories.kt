@@ -18,10 +18,16 @@ data class CustomQuery(
     val finished: Boolean? = null,
     val tags: List<String> = emptyList(),
     val excludedTags: List<String> = emptyList(),
+    /** 只要这些分类（服务端 `categories` 参数，本地再核一遍）。 */
+    val categories: List<String> = emptyList(),
+    /** 不要这些分类。 */
+    val excludedCategories: List<String> = emptyList(),
 ) {
     /** 有没有设过筛选：列表上要标一下，不然看不出这条带条件。 */
     val hasFilter: Boolean
-        get() = sort != null || finished != null || tags.isNotEmpty() || excludedTags.isNotEmpty()
+        get() = sort != null || finished != null ||
+            tags.isNotEmpty() || excludedTags.isNotEmpty() ||
+            categories.isNotEmpty() || excludedCategories.isNotEmpty()
 }
 
 /**
@@ -100,6 +106,8 @@ object CustomCategories {
                     keyword = it.keyword.trim(),
                     tags = it.tags.distinct(),
                     excludedTags = it.excludedTags.distinct(),
+                    categories = it.categories.distinct(),
+                    excludedCategories = it.excludedCategories.distinct(),
                 )
             }
             .distinct()
@@ -129,6 +137,8 @@ object CustomCategories {
         },
         query.tags.joinToString(TAG_SEP),
         query.excludedTags.joinToString(TAG_SEP),
+        query.categories.joinToString(TAG_SEP),
+        query.excludedCategories.joinToString(TAG_SEP),
     ).joinToString(FIELD_SEP)
 
     private fun load(): List<CustomCategory> =
@@ -165,6 +175,9 @@ object CustomCategories {
             },
             tags = splitTags(3),
             excludedTags = splitTags(4),
+            // 老数据没有这两项，缺了就当空。
+            categories = splitTags(5),
+            excludedCategories = splitTags(6),
         )
     }
 
