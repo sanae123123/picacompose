@@ -91,6 +91,29 @@ object ImageIps {
         official = ips.mapNotNull { it.trim().takeIf(String::isNotEmpty) }.distinct()
     }
 
+    /**
+     * 除 `picacomic.com` 之外、也该按本池钉地址的图床主机。
+     *
+     * `/init` 下发的 imageServer 常常是第三方反代（形如 `storage.xxx.xyz`），它同样在
+     * Cloudflare 后面，也同样是这个池子里的地址能连通的 —— 但它不叫 picacomic.com，
+     * 早先的钉子判断只认后缀，于是这些图片全走了系统解析，池子测出来的结果一张图都没用上。
+     */
+    @Volatile
+    private var extraHosts: Set<String> = emptySet()
+
+    /** 登记一个图床主机名（不带协议和路径），让图片 DNS 把它也钉到池子上。 */
+    fun updateImageHosts(hosts: Collection<String>) {
+        val next = hosts.mapNotNull { it.trim().lowercase().takeIf(String::isNotEmpty) }.toSet()
+        if (next.isNotEmpty()) extraHosts = extraHosts + next
+    }
+
+    /** 这个主机名该不该按本池钉地址。 */
+    fun shouldPin(hostname: String): Boolean {
+        val host = hostname.lowercase()
+        if (host.endsWith("picacomic.com")) return true
+        return host in extraHosts
+    }
+
     fun updateHttpDns(ips: List<String>) {
         httpDns = ips.mapNotNull { it.trim().takeIf(String::isNotEmpty) }.distinct()
     }

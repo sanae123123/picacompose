@@ -31,7 +31,17 @@ internal object ImageHosts {
     fun update(value: String?) {
         val next = value?.trim()?.takeIf { it.isNotEmpty() }
         if (next != server) server = next
+        // 顺带把主机名交给 IP 池：图床可能是第三方反代（`storage.xxx.xyz`），
+        // 不登记的话图片 DNS 会按「不认识的主机」走系统解析，池子等于白测。
+        hostOf(next)?.let { ImageIps.updateImageHosts(listOf(it)) }
     }
+
+    /** 从 URL 里抠主机名：`commonMain` 里没有 `java.net.URI`，这点活手写更省。 */
+    private fun hostOf(url: String?): String? = url
+        ?.substringAfter("//", url)
+        ?.substringBefore('/')
+        ?.substringBefore(':')
+        ?.takeIf { it.isNotEmpty() }
 
     /**
      * 测速打哪张图：接口里拼出来的第一张真实图床图片地址。
@@ -47,6 +57,7 @@ internal object ImageHosts {
         if (probeUrl != null) return
         val next = url?.trim()?.takeIf { it.startsWith("http") } ?: return
         probeUrl = next
+        hostOf(next)?.let { ImageIps.updateImageHosts(listOf(it)) }
         runCatching { RouteStore().saveProbeUrl(next) }
     }
 }

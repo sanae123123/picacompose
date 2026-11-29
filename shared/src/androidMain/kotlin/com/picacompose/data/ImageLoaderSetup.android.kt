@@ -8,6 +8,7 @@ import coil3.memory.MemoryCache
 import coil3.network.ktor3.KtorNetworkFetcherFactory
 import com.picacompose.picaapi.imageEngine
 import io.ktor.client.HttpClient
+import io.ktor.client.plugins.HttpTimeout
 import okio.Path.Companion.toOkioPath
 
 /**
@@ -25,7 +26,22 @@ fun setupImageLoader(context: Context) {
     val app = context.applicationContext
     SingletonImageLoader.setSafe {
         ImageLoader.Builder(app)
-            .components { add(KtorNetworkFetcherFactory(HttpClient(engine))) }
+            .components {
+                    // 连不上就别耗着：`withTimeoutOrNull` 那层在 Coil 里不一定能把阻塞的连接
+                    // 掐断（实测 5 秒的判断窗口拖成了 18 秒），网络栈自己的超时才靠得住。
+                    // socket 给 8 秒而不是更短：原图可能几兆，慢网下两块数据之间停顿是正常的。
+                    add(
+                        KtorNetworkFetcherFactory(
+                            HttpClient(engine) {
+                                install(HttpTimeout) {
+                                    connectTimeoutMillis = 4_000
+                                    socketTimeoutMillis = 8_000
+                                    requestTimeoutMillis = 90_000
+                                }
+                            },
+                        ),
+                    )
+                }
             .memoryCache {
                 MemoryCache.Builder()
                     .maxSizePercent(app, 0.25)

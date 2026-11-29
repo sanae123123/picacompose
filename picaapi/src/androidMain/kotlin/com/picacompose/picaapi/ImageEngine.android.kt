@@ -6,8 +6,6 @@ import okhttp3.Dns
 import java.net.InetAddress
 import java.net.UnknownHostException
 
-private const val PICACOMIC_SUFFIX = "picacomic.com"
-
 /**
  * 图片请求专用的 DNS：picacomic 的域名按 [ImageIps] 的顺序钉地址，系统解析出来的排在后面兜底。
  *
@@ -26,7 +24,9 @@ private class ImageDns : Dns {
         ?: runCatching { InetAddress.getByName(ip) }.getOrNull()?.also { cache[ip] = it }
 
     override fun lookup(hostname: String): List<InetAddress> {
-        if (!hostname.endsWith(PICACOMIC_SUFFIX, ignoreCase = true)) return Dns.SYSTEM.lookup(hostname)
+        // 该钉的主机有两类：picacomic.com 那一族，加上 `/init` 下发的第三方图床（见 [ImageIps.shouldPin]）。
+        // 只认后缀的那版把后者全漏了，于是池子里测出来的地址一张图都没用上。
+        if (!ImageIps.shouldPin(hostname)) return Dns.SYSTEM.lookup(hostname)
         val pooled = ImageIps.ordered().mapNotNull(::address)
         if (pooled.isEmpty()) {
             val system = runCatching { Dns.SYSTEM.lookup(hostname) }.getOrDefault(emptyList())
