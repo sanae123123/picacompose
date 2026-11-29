@@ -2,6 +2,7 @@ package com.picacompose.data
 
 import coil3.intercept.Interceptor
 import coil3.network.HttpException
+import com.picacompose.picaapi.ImageIps
 import com.picacompose.picaapi.NetworkLog
 import coil3.request.ErrorResult
 import coil3.request.ImageResult
@@ -113,7 +114,10 @@ internal class ImageRetryInterceptor : Interceptor {
      */
     private suspend fun raceReader(chain: Interceptor.Chain): ImageResult? = coroutineScope {
         val outcomes = Channel<ImageResult?>(Channel.UNLIMITED)
-        val jobs = List(READER_RACE_COPIES) {
+        // 路数按池子里「没被降级」的台数收：刚有一屏图卡过、前十台被推走八台的时候，
+        // 还硬开十路就等于让八路去打必定超时的地址。
+        val copies = minOf(READER_RACE_COPIES, ImageIps.liveCount().coerceAtLeast(1))
+        val jobs = List(copies) {
             launch {
                 val result = runCatching {
                     chain.withRequest(chain.request).proceed()
@@ -130,7 +134,7 @@ internal class ImageRetryInterceptor : Interceptor {
                 tried += 1
                 if (outcome != null) {
                     winner = outcome
-                } else if (tried >= READER_RACE_COPIES) {
+                } else if (tried >= copies) {
                     // 十路全没影，别把 30 秒窗口等满。
                     return@withTimeoutOrNull null
                 }
@@ -140,7 +144,7 @@ internal class ImageRetryInterceptor : Interceptor {
         jobs.forEach { it.cancel() }
         when {
             raced != null -> log("race won by ${raced.request.data}")
-            tried >= READER_RACE_COPIES -> {
+            tried >= copies -> {
                 log("race lost after $tried tries")
                 NetworkLog.event("图片", "十路竞速都没出图，换线路")
             }

@@ -35,7 +35,11 @@ private class ImageDns : Dns {
         }
         // 一屏图几十个并发连接：池子里最快的那几台轮着上，别全挤在同一台上。
         // OkHttp 对同一个 host 会复用连接，所以只有新开连接时才真的换台，但那也正好是「同时下多张图」的时候。
-        val spread = minOf(pooled.size, SPREAD_IPS)
+        //
+        // spread 再压一道 liveCount：刚有一屏图卡过、池子前十台被推走八台的时候，
+        // 还硬按 SPREAD_IPS 铺开就等于让那八台各吃一次超时。
+        val live = ImageIps.liveCount().coerceAtLeast(1)
+        val spread = minOf(pooled.size, SPREAD_IPS, live)
         val start = (turn.getAndIncrement() % spread + spread) % spread
         val rotated = pooled.drop(start) + pooled.take(start)
         // OkHttp 按顺序试，第一台就是这次新连接的实际目标；连接复用时不会再走到这儿。

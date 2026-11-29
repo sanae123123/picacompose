@@ -1,5 +1,10 @@
 package com.picacompose.picaapi
 
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.TimeMark
+import kotlin.time.TimeSource
+
 /**
  * 图片请求用的 IP 池。
  *
@@ -95,28 +100,73 @@ object ImageIps {
     private var turn: Int = 0
 
     /**
-     * 卡过图的地址：排在池子最后。
+     * 卡过图的地址 → 记上它的时刻。
      *
      * 降级落在 IP 上、不落在整条线路上 —— 同一条线路换一台地址往往就通了，把整条线路
-     * 判死刑只会白地赶走一批本来能用的地址。下一轮测速（[clearDemoted]）会把这份成见
-     * 清掉，让实测结果说了算。
+     * 判死刑只会白地赶走一批本来能用的地址。这份成见带时效（[DEMOTE_TTL]），也带总量
+     * 上限（[DEMOTE_BUDGET]），下一轮测速（[clearDemoted]）则直接清空。
+     *
+     * 为什么要上限：阅读器一屏十来张图是并发拉的，网络抖一下它们会**一起**卡住。以前每
+     * 张卡图都会把「当时排第一的那台」推走，推走之后第一台就换人了，于是下一张再推——
+     * 一屏图卡完，池子前十台全被推到队尾，紧接着打开的本子正好只能用这批刚被判定为「慢」
+     * 的地址，整本卡死。卡一次推一台、一个窗口只推一次，这才是「这一下网络抖了」的正确反应。
      */
-    private val demoted = LinkedHashSet<String>()
+    private val demoted = LinkedHashMap<String, TimeMark>()
+
+    /** 一次卡顿里最多推走几台。 */
+    private const val DEMOTE_BUDGET = 3
+
+    /** 降级的有效期：过了就当没这回事，让实测重新决定，别让一次抖动背一小时锅。 */
+    private val DEMOTE_TTL = 3.minutes
+
+    /** 同一个卡顿窗口里只推一台：一屏图同时卡住不是十台都坏。 */
+    private val DEMOTE_WINDOW = 4.seconds
+
+    private var lastDemote: TimeMark? = null
 
     /**
      * 把一台地址降级：下次排到最后，不再第一个拿去试。
      *
-     * 返回 false 表示这台已经降过了（一屏图同时卡住时别反复挪）。
+     * 返回 false 表示这次不降（同一个窗口里已经降过了、这台本来就在降级表里、
+     * 或者降级的名额已经用完）。调用方不用区分是哪种，忽略返回值即可。
      */
     fun demote(ip: String): Boolean {
-        if (!demoted.add(ip)) return false
+        val now = TimeSource.Monotonic.markNow()
+        // 先清过期：不清的话名额永远被早先那几台占着。
+        pruneDemoted()
+        if (lastDemote?.let { it.elapsedNow() < DEMOTE_WINDOW } == true) return false
+        if (demoted.containsKey(ip)) return false
+        if (demoted.size >= DEMOTE_BUDGET) return false
+        demoted[ip] = now
+        lastDemote = now
         turn += 1
         return true
+    }
+
+    /** 把过期的降级记录清掉。 */
+    private fun pruneDemoted() {
+        if (demoted.isEmpty()) return
+        val it = demoted.entries.iterator()
+        while (it.hasNext()) {
+            if (it.next().value.elapsedNow() > DEMOTE_TTL) it.remove()
+        }
+    }
+
+    /**
+     * 池子里还有几台没被降级。
+     *
+     * 并发拉同一张图的路数要照它来 —— 池子里有十一台但刚被推走八台，硬开十路等于让
+     * 八路去打必定超时的地址，赢家还是原来那一台，白费流量还拖慢。
+     */
+    fun liveCount(): Int {
+        pruneDemoted()
+        return ordered().count { !demoted.containsKey(it) }
     }
 
     /** 新一轮测速回来了：旧的降级作废，这次实测的结果比上次的成见靠谱。 */
     fun clearDemoted() {
         demoted.clear()
+        lastDemote = null
     }
 
     /** 优选测完，让它顶到官方源前面。 */
@@ -170,7 +220,8 @@ object ImageIps {
         val offset = ((turn % base.size) + base.size) % base.size
         val rotated = if (offset == 0) base else base.drop(offset) + base.take(offset)
         // 降级过的那几台排到最后：还在池子里，只是不再抢第一位。
-        return rotated.filterNot { it in demoted } + rotated.filter { it in demoted }
+        pruneDemoted()
+        return rotated.filterNot { demoted.containsKey(it) } + rotated.filter { demoted.containsKey(it) }
     }
 
     /** 内置种子全量，给调试页看池子构成用（不参与优选排序）。 */

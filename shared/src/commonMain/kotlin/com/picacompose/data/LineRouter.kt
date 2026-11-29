@@ -202,7 +202,8 @@ object LineRouter {
     fun demote() {
         val ip = ImageIps.ordered().firstOrNull() ?: return
         if (!ImageIps.demote(ip)) return
-        NetworkLog.event("图片", "$ip 有点慢，换一台再试")
+        // 带上池子里还剩几台：一屏图同时卡住时，这条日志能看出是不是把整池子推空了。
+        NetworkLog.event("图片", "$ip 有点慢，换一台再试（还剩 ${ImageIps.liveCount()} 台）")
     }
 
     /** 线路选择页已经测过一遍，直接接管结果，免得再测一次。 */
