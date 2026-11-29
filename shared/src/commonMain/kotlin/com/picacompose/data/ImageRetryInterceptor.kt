@@ -3,12 +3,15 @@ package com.picacompose.data
 import coil3.intercept.Interceptor
 import coil3.network.HttpException
 import com.picacompose.picaapi.ImageIps
+import com.picacompose.picaapi.forgetImageResponse
+import com.picacompose.picaapi.imageResponseStartedAt
 import com.picacompose.picaapi.picaLog
 import com.picacompose.picaapi.NetworkLog
 import coil3.request.ErrorResult
 import coil3.request.ImageResult
 import coil3.request.SuccessResult
 import coil3.size.Dimension
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -54,22 +57,18 @@ internal class ImageRetryInterceptor : Interceptor {
         if (url != null && url.startsWith("http")) {
             if (isReaderPage(chain)) {
                 // 阅读器：一页一页往下翻，卡一页就卡住整个阅读节奏，等不起 9 秒。
-                val first = withTimeoutOrNull(READER_STALL_MS) { chain.proceed() }
-                if (first != null) return settle(chain, first, start)
-                log("reader stall ${READER_STALL_MS}ms $url")
-                NetworkLog.event("图片", "等 ${READER_STALL_MS / 1000} 秒没出图，开十路并拉")
-                // 5 秒没影先把正在用的这台地址降级：不立刻切（会重建客户端、打断这一屏），
+                readerFirst(chain, url, start)?.let { return it }
+                log("reader stall $url")
+                NetworkLog.event("图片", "等不到图，开十路并拉")
+                // 先等没影就把正在用的这台地址降级：不立刻切（会重建客户端、打断这一屏），
                 // 下一批图自然从池子里的下一台开始。
                 LineRouter.demote()
                 raceReader(chain)?.let { return settle(chain, it, start) }
-                // 5 秒 + 30 秒还没影：多半不是单张图的事，而是这条线路 / 池子里的地址不行了。
+                // 前几段加起来还没影：多半不是单张图的事，而是这条线路 / 池子里的地址不行了。
                 // 换线路（会弹一句「连不上，已切到线路 X」），同时叫后台重测一轮；
                 // 最后这趟不再限时，慢图该等它下完。
-                log("reader stuck ${READER_STALL_MS + READER_RACE_WINDOW_MS}ms $url")
-                NetworkLog.event(
-                    "图片",
-                    "卡满 ${(READER_STALL_MS + READER_RACE_WINDOW_MS) / 1000} 秒，换线路并重测",
-                )
+                log("reader stuck ${READER_ALL_MS}ms $url")
+                NetworkLog.event("图片", "卡满 ${READER_ALL_MS / 1000} 秒，换线路并重测")
                 StallSwitch.recover(force = true)
                 requestImageIpsRefresh()
             } else {
@@ -84,6 +83,35 @@ internal class ImageRetryInterceptor : Interceptor {
             }
         }
         return settle(chain, chain.proceed(), start)
+    }
+
+    /**
+     * 阅读器第一段：先等 [READER_STALL_MS]，看是不是单纯慢。
+     *
+     * 有一条例外 —— 如果这段时间里已经连上、也收到了图床的响应头，说明路是通的，只是图还在
+     * 传。这时候掐断重开，等于把已经下了一半的进度扔掉、再从头排一次队，反而更慢；所以再给
+     * [READER_GRACE_MS] 让它传完，还传不完才进十路竞速。
+     *
+     * `proceed` 放在 `async` 里跑，超时只掐 `await`、不掐请求本身 —— 否则「再给五秒」就成了
+     * 重新发一遍，等于是从头再来。返回 null 表示该走竞速了，调用方负责往下接。
+     */
+    private suspend fun readerFirst(
+        chain: Interceptor.Chain,
+        url: String,
+        start: TimeMark,
+    ): ImageResult? = coroutineScope {
+        val job = async { chain.proceed() }
+        val first = withTimeoutOrNull(READER_STALL_MS) { job.await() }
+        if (first != null) return@coroutineScope settle(chain, first, start)
+        if (imageResponseStartedAt(url) > 0) {
+            val waited = start.elapsedNow().inWholeMilliseconds
+            log("reader 已在下载，再给 ${READER_GRACE_MS}ms（已等 ${waited}ms）$url")
+            val second = withTimeoutOrNull(READER_GRACE_MS) { job.await() }
+            if (second != null) return@coroutineScope settle(chain, second, start)
+            log("reader 宽限也到期 $url")
+        }
+        job.cancel()
+        null
     }
 
     /**
@@ -163,6 +191,17 @@ internal class ImageRetryInterceptor : Interceptor {
         chain: Interceptor.Chain,
         result: ImageResult,
         start: TimeMark,
+    ): ImageResult = try {
+        settleInner(chain, result, start)
+    } finally {
+        // 这一张图的下场已经定了，别再让「它还在下」的记录留着。
+        (chain.request.data as? String)?.let { forgetImageResponse(it) }
+    }
+
+    private suspend fun settleInner(
+        chain: Interceptor.Chain,
+        result: ImageResult,
+        start: TimeMark,
     ): ImageResult {
         val elapsed = start.elapsedNow().inWholeMilliseconds
         if (result is SuccessResult) {
@@ -211,17 +250,28 @@ internal class ImageRetryInterceptor : Interceptor {
         /** 列表那些图挂多久算「卡住」：超了就换路重拉。 */
         const val STALL_WINDOW_MS = 9_000L
 
-        /** 阅读器的图等多久就开始十路并发。三秒：一条能用的连接通常一秒内就回首字节。 */
-        const val READER_STALL_MS = 3_000L
+        /** 阅读器的图先等这么久，看是不是单纯慢。 */
+        const val READER_STALL_MS = 5_000L
 
         /**
-         * 十路并发最多等这么久（三秒判定加八秒，共十一秒）。
+         * 已经在下载时再给的宽限。
          *
-         * 原来是三十秒：等满三十秒再加前面五秒，单张图要挂三十五秒才换线路，一屏图叠起来
-         * 就是分钟级。十路里只要有一台地址是通的，一秒内就该回首字节；八秒还不回来，
-         * 说明这十台都不行，继续等只是让用户干看。
+         * 只对「已经收到响应头」的图生效：连接建起来、图床也回了头，就差把图传完，掐掉重开
+         * 等于把进度扔了重排队。传不完再进十路竞速，那时十路里任何一台的传输都不会再被这条
+         * 慢路拖住。
+         */
+        const val READER_GRACE_MS = 5_000L
+
+        /**
+         * 十路并发最多等这么久。
+         *
+         * 十路里只要有一台地址是通的，一秒内就该回首字节；八秒还不回来，说明这十台都不行，
+         * 继续等只是让用户干看。
          */
         const val READER_RACE_WINDOW_MS = 8_000L
+
+        /** 从开始到换线路的总预算：只给日志和提示文案用，不是又一段等待。 */
+        const val READER_ALL_MS = READER_STALL_MS + READER_GRACE_MS + READER_RACE_WINDOW_MS
 
         /** 并发几路：铺到地址池轮换的前几台机器上，和 `ImageDns` 的 `SPREAD_IPS` 对齐。 */
         const val READER_RACE_COPIES = 10

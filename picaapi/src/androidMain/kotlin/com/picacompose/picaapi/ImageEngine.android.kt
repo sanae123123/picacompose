@@ -2,7 +2,10 @@ package com.picacompose.picaapi
 
 import io.ktor.client.engine.HttpClientEngine
 import io.ktor.client.engine.okhttp.OkHttp
+import okhttp3.Call
 import okhttp3.Dns
+import okhttp3.EventListener
+import okhttp3.Response
 import java.net.InetAddress
 import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
@@ -96,6 +99,14 @@ actual fun imageEngine(): HttpClientEngine? = OkHttp.create {
         // connect 短一点（连不上就是连不上），read 给八秒（两块数据之间的正常停顿远小于它）。
         connectTimeout(4, TimeUnit.SECONDS)
         readTimeout(8, TimeUnit.SECONDS)
+        // 记录每条地址「收到响应头」的时刻，上层靠它区分「连不上」和「连上了在图、只是慢」。
+        // 用 `responseHeadersEnd` 而不是 `responseBodyStart`：前者在响应头读完就回调，
+        // 是最早能确定这条路通了的时刻；后者要等第一块 body 落地，图片这种大响应会晚不少。
+        eventListener(object : EventListener() {
+            override fun responseHeadersEnd(call: Call, response: Response) {
+                markImageResponseStarted(call.request().url.toString())
+            }
+        })
         // 图床按 image-quality 头决定返回的尺寸（官方就是这么做的）。
         // 图床域名和接口不同，这个头得由图片这条链路自己带上。
         addInterceptor { chain ->
