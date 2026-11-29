@@ -33,8 +33,10 @@ private val probeClient = OkHttpClient.Builder()
  *
  * 两个头是关键：
  *
- * - `Range: bytes=0-0` —— 只要首字节。图片本身多大都无所谓，响应是 206 加一字节，流量忽略
- *   不计；但 TCP、TLS、回源、首字节这几个环节全都走了一遍，量到的就是「这台地址实际拉图多快」。
+ * - `Range: bytes=0-10` —— 只要开头 10 个字节。图片本身多大都无所谓，响应是 206 加十来个
+ *   字节，流量忽略不计；但 TCP、TLS、回源、传数据这几个环节全都走了一遍，量到的就是
+ *   「这台地址实际拉图多快」。取 1 个字节也能测，只是几个字节的响应太小，传输那一段的
+ *   耗时被压得看不见，10 字节能把「数据开始流」这个环节也带进来。
  * - `Cache-Control: no-cache` —— 强制回源。不加的话边缘可能拿缓存直接应答，又变成没碰源站。
  *
  * 不看状态码：只要 `execute()` 拿到响应头，就说明这条链路是通的；假地址会在握手阶段抛异常，
@@ -46,14 +48,14 @@ private fun probeOne(ip: String, url: String): Long? = runCatching {
     val client = probeClient.newBuilder().dns(Dns { listOf(address) }).build()
     val request = Request.Builder()
         .url(url)
-        .header("Range", "bytes=0-0")
+        .header("Range", "bytes=0-10")
         .header("Cache-Control", "no-cache")
         .get()
         .build()
     val start = TimeSource.Monotonic.markNow()
     client.newCall(request).execute().use {
-        // 读了就扔，一个字节都不留。
-        it.body?.byteStream()?.read()
+        // 读完这十来个字节再扔：要的是「数据真的到了」那一下，不是连上就算。
+        it.body?.bytes()
         start.elapsedNow().inWholeMilliseconds
     }
 }.getOrNull()
