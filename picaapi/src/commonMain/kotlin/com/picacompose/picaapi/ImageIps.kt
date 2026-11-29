@@ -144,6 +144,8 @@ object ImageIps {
     /** 降级的有效期：过了就当没这回事，让实测重新决定，别让一次抖动背一小时锅。 */
     private val DEMOTE_TTL = 3.minutes
 
+    private val IMG_BAD_TTL = 30.minutes
+
     /** 同一个卡顿窗口里只推一台：一屏图同时卡住不是十台都坏。 */
     private val DEMOTE_WINDOW = 4.seconds
 
@@ -155,6 +157,38 @@ object ImageIps {
      * 返回 false 表示这次不降（同一个窗口里已经降过了、这台本来就在降级表里、
      * 或者降级的名额已经用完）。调用方不用区分是哪种，忽略返回值即可。
      */
+    /**
+     * `img.picacomic.com` 不接的边缘地址。
+     *
+     * 这个域名没有铺在 `picacomic.com` 用到的每一台 Cloudflare 边缘上：同一个文件、同一
+     * 条线路，换一台边缘从 200 变成 403，响应体就十七个字节的 CF 错误页。而池子是按
+     * `storage1` / `s3` 那些域名优选出来的，里面必然混着几台对 `img` 不接的 —— 不剔掉
+     * 就是一屏图挨着挨着全报 403，正好是「第一个本子还行、后面全打不开」的样子。
+     *
+     * 和 [demote] 分两套：那是「慢，先让一让」，有预算、四秒窗口、三分钟过期；这是
+     * 「这台对它就是错的」，只在真收到 403 时记，按半小时过期 —— 边缘归属偶尔会变，
+     * 但也不能记死。
+     */
+    private val imgBad = mutableMapOf<String, TimeMark>()
+
+    private const val IMG_BAD_BUDGET = 64
+
+    /** 这台地址对 `img.picacomic.com` 回过 403。 */
+    fun markImgBad(ip: String) {
+        pruneImgBad()
+        if (imgBad.size >= IMG_BAD_BUDGET) return
+        if (imgBad.put(ip, TimeSource.Monotonic.markNow()) == null) {
+            picaLog("PicaImage", "记下 $ip 对 img 不接（403），共 ${imgBad.size} 台")
+        }
+    }
+
+    /** 这台地址是不是已知对 `img.picacomic.com` 不接。 */
+    fun isImgBad(ip: String): Boolean = imgBad.containsKey(ip)
+
+    private fun pruneImgBad() {
+        imgBad.entries.removeAll { it.value.elapsedNow() > IMG_BAD_TTL }
+    }
+
     fun demote(ip: String): Boolean {
         val now = TimeSource.Monotonic.markNow()
         // 先清过期：不清的话名额永远被早先那几台占着。

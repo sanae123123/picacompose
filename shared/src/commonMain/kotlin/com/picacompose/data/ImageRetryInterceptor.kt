@@ -212,13 +212,22 @@ internal class ImageRetryInterceptor : Interceptor {
         val error = result as? ErrorResult ?: return result
         val url = chain.request.data as? String ?: return error
         val code = (error.throwable as? HttpException)?.response?.code
-        val missing = code != null && code in 400..499
+        // 只有 404 / 410 是「这张图本来就不在这个地址」，原样重试没意义。
+        //
+        // 403 不能算进去：`img.picacomic.com` 没有铺到每一台 Cloudflare 边缘上，撞上不接
+        // 的那台就回 403，换个地址图还在。以前把 4xx 一律当成「没有」，于是 403 当场判死
+        // —— 一屏图撞上几台坏边缘就是整屏灰，这正是「头一本还能看、后面全打不开」的样子。
+        val missing = code == 404 || code == 410
 
-        // 404 说明这个地址本来就没有这张图，原样重试没意义；网络类失败才值得再打一枪。
         if (!missing) {
-            delay(RETRY_DELAY_MS)
-            val again = attempt(chain) { chain.request }
-            if (again is SuccessResult) return again
+            // 403 多试几趟：每一趟 `ImageDns` 都会重挑地址，而刚回 403 的那台已经被记进
+            // 「对 img 不接」的表里、下一趟直接跳过，所以这几趟是往里收，不是原地打转。
+            val tries = if (code == 403) 4 else 1
+            repeat(tries) {
+                delay(RETRY_DELAY_MS)
+                val again = attempt(chain) { chain.request }
+                if (again is SuccessResult) return again
+            }
         }
         // 主图床不行就换另一台：同一张图在 imageServer 那套地址上往往还是好的。
         for (candidate in alternateImageUrls(url)) {

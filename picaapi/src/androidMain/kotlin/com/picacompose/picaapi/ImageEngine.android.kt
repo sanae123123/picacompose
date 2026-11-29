@@ -5,8 +5,12 @@ import io.ktor.client.engine.okhttp.OkHttp
 import okhttp3.Call
 import okhttp3.Dns
 import okhttp3.EventListener
+import okhttp3.Protocol
 import okhttp3.Response
 import java.net.InetAddress
+import java.io.IOException
+import java.net.InetSocketAddress
+import java.net.Proxy
 import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -56,7 +60,13 @@ private class ImageDns : Dns {
             if (chatty) netLog("dns 未钉 $hostname（池子对它无效）")
             return Dns.SYSTEM.lookup(hostname)
         }
-        val pooled = ImageIps.ordered().mapNotNull(::address)
+        val ordered = ImageIps.ordered()
+        // `img.picacomic.com` 不是每台边缘都接：撞上不接的那台只回十七个字节的 403。
+        // 池子按别的域名优选出来，里面必然混着几台，先剔掉。
+        // 全剔空了也不能改用系统解析 —— 那个是被污染的（实测 `img` 解析到 157.240.18.18，
+        // 是别人的地址），试它只会白等一轮超时；宁可回头把整份池子再打一遍。
+        val clean = if (hostname == IMG_HOST) ordered.filterNot(ImageIps::isImgBad) else ordered
+        val pooled = clean.ifEmpty { ordered }.mapNotNull(::address)
         if (pooled.isEmpty()) {
             if (chatty) netLog("dns 池子空 $hostname，退回系统解析")
             val system = runCatching { Dns.SYSTEM.lookup(hostname) }.getOrDefault(emptyList())
@@ -82,6 +92,9 @@ private class ImageDns : Dns {
     }
 }
 
+/** 转码图的终点域名：只有部分边缘接它，撞错边就是 403。 */
+internal const val IMG_HOST = "img.picacomic.com"
+
 /** 并发下载时在几台地址之间轮换：跟优选池一样大，抽出来的 10 台都得用上。 */
 private const val SPREAD_IPS = 10
 
@@ -102,9 +115,36 @@ actual fun imageEngine(): HttpClientEngine? = OkHttp.create {
         // 记录每条地址「收到响应头」的时刻，上层靠它区分「连不上」和「连上了在图、只是慢」。
         // 用 `responseHeadersEnd` 而不是 `responseBodyStart`：前者在响应头读完就回调，
         // 是最早能确定这条路通了的时刻；后者要等第一块 body 落地，图片这种大响应会晚不少。
+        // 这条连接最后落在哪台地址上。`Call` 上没有「当前连接」这种读法，只能在 `connectEnd`
+        // 里接住 —— 那正是连接握完手、要发请求的那一刻。
+        val callIps = java.util.concurrent.ConcurrentHashMap<Call, String>()
+
         eventListener(object : EventListener() {
+            override fun connectEnd(
+                call: Call,
+                inetSocketAddress: InetSocketAddress,
+                proxy: Proxy,
+                protocol: Protocol?,
+            ) {
+                inetSocketAddress.address.hostAddress?.let { callIps[call] = it }
+            }
+
             override fun responseHeadersEnd(call: Call, response: Response) {
-                markImageResponseStarted(call.request().url.toString())
+                val url = call.request().url
+                // 403 说明这台边缘不接这个域名，记下来让 `ImageDns` 下次直接跳过它。
+                // 这一笔必须落在这里：上层只拿到一个 `HTTP 403`，看不出是哪台机器回的。
+                if (response.code == 403 && url.host == IMG_HOST) {
+                    callIps[call]?.let { ImageIps.markImgBad(it) }
+                }
+                markImageResponseStarted(url.toString())
+            }
+
+            override fun callEnd(call: Call) {
+                callIps.remove(call)
+            }
+
+            override fun callFailed(call: Call, e: IOException) {
+                callIps.remove(call)
             }
         })
         // 图床按 image-quality 头决定返回的尺寸（官方就是这么做的）。
