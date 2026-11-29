@@ -11,7 +11,6 @@ import com.picacompose.picaapi.model.Thumbnail
 object CustomCategoryCovers {
     private const val KEY = "categories.custom.covers"
     private const val LINE_SEP = "\n"
-    private const val FIELD_SEP = "\u0002"
 
     private val kv by lazy { platformKeyValueStore() }
 
@@ -44,16 +43,16 @@ object CustomCategoryCovers {
         cache?.let { return it }
         val map = mutableMapOf<String, Cover>()
         kv.get(KEY)?.split(LINE_SEP)?.forEach { line ->
-            val parts = line.split(FIELD_SEP)
+            val parts = line.split(STORE_FIELD_SEP)
             if (parts.size < 5) return@forEach
-            val name = parts[0]
+            val name = storeUnescape(parts[0])
             if (name.isBlank()) return@forEach
             map[name] = Cover(
                 signature = parts[1],
                 thumb = Thumbnail(
-                    fileServer = parts[2].ifEmpty { null },
-                    path = parts[3].ifEmpty { null },
-                    originalName = parts[4].ifEmpty { null },
+                    fileServer = storeUnescape(parts[2]).ifEmpty { null },
+                    path = storeUnescape(parts[3]).ifEmpty { null },
+                    originalName = storeUnescape(parts[4]).ifEmpty { null },
                 ),
             )
         }
@@ -67,12 +66,12 @@ object CustomCategoryCovers {
             KEY,
             map.entries.joinToString(LINE_SEP) { (name, cover) ->
                 listOf(
-                    name,
+                    storeEscape(name),
                     cover.signature,
-                    cover.thumb.fileServer.orEmpty(),
-                    cover.thumb.path.orEmpty(),
-                    cover.thumb.originalName.orEmpty(),
-                ).joinToString(FIELD_SEP)
+                    storeEscape(cover.thumb.fileServer.orEmpty()),
+                    storeEscape(cover.thumb.path.orEmpty()),
+                    storeEscape(cover.thumb.originalName.orEmpty()),
+                ).joinToString(STORE_FIELD_SEP)
             },
         )
     }

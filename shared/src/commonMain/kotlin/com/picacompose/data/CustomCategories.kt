@@ -73,7 +73,7 @@ object CustomCategories {
 
     /** 条件签名：封面缓存靠它判断条件改没改过。 */
     fun signatureOf(queries: List<CustomQuery>): String =
-        queries.joinToString(QUERY_SEP) { encodeQuery(it) }.hashCode().toString()
+        queries.joinToString(STORE_FIELD_SEP) { encodeQuery(it) }.hashCode().toString()
 
     const val ID_PREFIX = "custom:"
 
@@ -128,26 +128,30 @@ object CustomCategories {
     }
 
     /**
-     * 一行一个分类：名字在最前，后面跟着它的每一条条件。
+     * 一行一个分类，行首带 `v2;` 前缀：
+     * `v2;名字;条件1;条件2`，一条条件内部字段用 tab 分隔，字段里的列表用逗号分隔。
      *
-     * 分隔符全用不可见字符 —— 词和标签里带逗号、竖线都无所谓，制表符换行也不会串行。
+     * 分隔符只用可见字符（或合法的 tab）—— 之前拿 \u0001 这类控制字符当分隔符，
+     * 写进 SharedPreferences 的 XML 会把整份文件搞坏，见 [storeEscape]。
      */
     private fun encode(category: CustomCategory): String =
-        (listOf(category.name) + category.queries.map(::encodeQuery)).joinToString(QUERY_SEP)
+        V2_PREFIX + (
+            listOf(storeEscape(category.name)) + category.queries.map(::encodeQuery)
+            ).joinToString(STORE_RECORD_SEP)
 
     private fun encodeQuery(query: CustomQuery): String = listOf(
-        query.keyword,
-        query.sort.orEmpty(),
+        storeEscape(query.keyword),
+        storeEscape(query.sort.orEmpty()),
         when (query.finished) {
             null -> ""
             true -> "1"
             false -> "0"
         },
-        query.tags.joinToString(TAG_SEP),
-        query.excludedTags.joinToString(TAG_SEP),
-        query.categories.joinToString(TAG_SEP),
-        query.excludedCategories.joinToString(TAG_SEP),
-    ).joinToString(FIELD_SEP)
+        query.tags.joinToString(STORE_ITEM_SEP, transform = ::storeEscape),
+        query.excludedTags.joinToString(STORE_ITEM_SEP, transform = ::storeEscape),
+        query.categories.joinToString(STORE_ITEM_SEP, transform = ::storeEscape),
+        query.excludedCategories.joinToString(STORE_ITEM_SEP, transform = ::storeEscape),
+    ).joinToString(STORE_FIELD_SEP)
 
     private fun load(): List<CustomCategory> =
         kv.get(KEY)?.split(LINE_SEP)?.mapNotNull { line ->
@@ -155,24 +159,28 @@ object CustomCategories {
         }.orEmpty()
 
     private fun decode(line: String): CustomCategory? {
-        // 老格式是「名字 \t 一个词」，没有条件分隔符。读成一条不带筛选的条件，
+        // 老格式是「名字 \t 一个词」，没有前缀。读成一条不带筛选的条件，
         // 下次保存就自动换成新格式了。
-        if (!line.contains(QUERY_SEP)) {
+        if (!line.startsWith(V2_PREFIX)) {
             val parts = line.split('\t')
             val name = parts.firstOrNull().orEmpty()
             if (name.isBlank()) return null
             return CustomCategory(name, parts.drop(1).filter { it.isNotBlank() }.map { CustomQuery(it) })
         }
-        val parts = line.split(QUERY_SEP)
-        val name = parts.firstOrNull().orEmpty()
+        val parts = line.removePrefix(V2_PREFIX).split(STORE_RECORD_SEP)
+        val name = storeUnescape(parts.firstOrNull().orEmpty())
         if (name.isBlank()) return null
         return CustomCategory(name, parts.drop(1).filter { it.isNotEmpty() }.map(::decodeQuery))
     }
 
     private fun decodeQuery(raw: String): CustomQuery {
-        val parts = raw.split(FIELD_SEP)
-        fun at(index: Int) = parts.getOrNull(index).orEmpty()
-        fun splitTags(index: Int) = at(index).split(TAG_SEP).filter { it.isNotBlank() }
+        val parts = raw.split(STORE_FIELD_SEP)
+        fun at(index: Int) = storeUnescape(parts.getOrNull(index).orEmpty())
+        fun listAt(index: Int): List<String> =
+            parts.getOrNull(index).orEmpty()
+                .split(STORE_ITEM_SEP)
+                .filter { it.isNotEmpty() }
+                .map(::storeUnescape)
         return CustomQuery(
             keyword = at(0),
             sort = at(1).ifBlank { null },
@@ -181,27 +189,24 @@ object CustomCategories {
                 "0" -> false
                 else -> null
             },
-            tags = splitTags(3),
-            excludedTags = splitTags(4),
+            tags = listAt(3),
+            excludedTags = listAt(4),
             // 老数据没有这两项，缺了就当空。
-            categories = splitTags(5),
-            excludedCategories = splitTags(6),
+            categories = listAt(5),
+            excludedCategories = listAt(6),
         )
     }
 
     /** 名字里带分隔符会把存储格式弄乱，存之前挡掉。 */
     fun isNameUsable(name: String): Boolean = name.isNotBlank() && name.none { it in FORBIDDEN }
 
-    private val FORBIDDEN = setOf('\t', '\n', QUERY_SEP_CHAR, FIELD_SEP_CHAR, TAG_SEP_CHAR)
+    private val FORBIDDEN = setOf('\t', '\n')
 
     private const val KEY = "categories.custom"
     private const val LINE_SEP = "\n"
-    private const val QUERY_SEP_CHAR = '\u0001'
-    private const val FIELD_SEP_CHAR = '\u0002'
-    private const val TAG_SEP_CHAR = '\u0003'
-    private const val QUERY_SEP = "\u0001"
-    private const val FIELD_SEP = "\u0002"
-    private const val TAG_SEP = "\u0003"
+
+    /** 新格式的行前缀。老格式是「名字 \t 词」，没有这个标记。 */
+    private const val V2_PREFIX = "v2;"
 }
 
 /**

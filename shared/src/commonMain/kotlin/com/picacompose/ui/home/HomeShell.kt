@@ -190,6 +190,16 @@ fun HomeShell(
     val comicExcludedTags = remember(comicExcludedTagsRaw) {
         comicExcludedTagsRaw.split('\n').filter { it.isNotBlank() }
     }
+    // 分类筛选：多个分类要求同时包含。接口的 c 只认一个分类（页面本身就是那么来的），
+    // 所以这里筛的全在本地过一遍。
+    var comicCategoriesRaw by rememberSaveable { mutableStateOf("") }
+    val comicCategories = remember(comicCategoriesRaw) {
+        comicCategoriesRaw.split('\n').filter { it.isNotBlank() }
+    }
+    var comicExcludedCategoriesRaw by rememberSaveable { mutableStateOf("") }
+    val comicExcludedCategories = remember(comicExcludedCategoriesRaw) {
+        comicExcludedCategoriesRaw.split('\n').filter { it.isNotBlank() }
+    }
     // 内容过滤开关的版本号：切完开关把列表重拉一遍，别把旧结果留在屏幕上。
     val contentFilterVersion = ContentFilter.version
     val comicPager = remember(
@@ -198,10 +208,14 @@ fun HomeShell(
         comicFinished,
         comicTagsRaw,
         comicExcludedTagsRaw,
+        comicCategoriesRaw,
+        comicExcludedCategoriesRaw,
         contentFilterVersion,
     ) {
         val extraTags = comicTags.drop(1)
         val excluded = comicExcludedTags
+        val includeCategories = comicCategories
+        val excludeCategories = comicExcludedCategories
         Pager(
             load = { page ->
                 pica.comics.list(
@@ -217,6 +231,12 @@ fun HomeShell(
             filter = { comic: ComicSummary ->
                 extraTags.all { tag -> comic.tags.any { it.equals(tag, ignoreCase = true) } } &&
                     excluded.none { tag -> comic.tags.any { it.equals(tag, ignoreCase = true) } } &&
+                    includeCategories.all { name ->
+                        comic.categories.any { it.equals(name, ignoreCase = true) }
+                    } &&
+                    excludeCategories.none { name ->
+                        comic.categories.any { it.equals(name, ignoreCase = true) }
+                    } &&
                     ContentFilter.allows(comic)
             },
         )
@@ -237,6 +257,14 @@ fun HomeShell(
     val tagPageExcludedTags = remember(tagPageExcludedTagsRaw) {
         tagPageExcludedTagsRaw.split('\n').filter { it.isNotBlank() }
     }
+    var tagPageCategoriesRaw by rememberSaveable { mutableStateOf("") }
+    val tagPageCategories = remember(tagPageCategoriesRaw) {
+        tagPageCategoriesRaw.split('\n').filter { it.isNotBlank() }
+    }
+    var tagPageExcludedCategoriesRaw by rememberSaveable { mutableStateOf("") }
+    val tagPageExcludedCategories = remember(tagPageExcludedCategoriesRaw) {
+        tagPageExcludedCategoriesRaw.split('\n').filter { it.isNotBlank() }
+    }
     val tagPagePager = remember(
         tagPageTagsRaw,
         tagPageAuthor,
@@ -244,10 +272,14 @@ fun HomeShell(
         tagPageSort,
         tagPageFinished,
         tagPageExcludedTagsRaw,
+        tagPageCategoriesRaw,
+        tagPageExcludedCategoriesRaw,
         contentFilterVersion,
     ) {
         val extraTags = tagPageTags.drop(1)
         val excluded = tagPageExcludedTags
+        val includeCategories = tagPageCategories
+        val excludeCategories = tagPageExcludedCategories
         Pager(
             load = { page ->
                 pica.comics.list(
@@ -265,6 +297,12 @@ fun HomeShell(
             filter = { comic: ComicSummary ->
                 extraTags.all { tag -> comic.tags.any { it.equals(tag, ignoreCase = true) } } &&
                     excluded.none { tag -> comic.tags.any { it.equals(tag, ignoreCase = true) } } &&
+                    includeCategories.all { name ->
+                        comic.categories.any { it.equals(name, ignoreCase = true) }
+                    } &&
+                    excludeCategories.none { name ->
+                        comic.categories.any { it.equals(name, ignoreCase = true) }
+                    } &&
                     ContentFilter.allows(comic)
             },
         )
@@ -825,6 +863,12 @@ fun HomeShell(
                                     onTagsChange = { comicTagsRaw = it.joinToString("\n") },
                                     excludedTags = comicExcludedTags,
                                     onExcludedTagsChange = { comicExcludedTagsRaw = it.joinToString("\n") },
+                                    categories = comicCategories,
+                                    onCategoriesChange = { comicCategoriesRaw = it.joinToString("\n") },
+                                    excludedCategories = comicExcludedCategories,
+                                    onExcludedCategoriesChange = {
+                                        comicExcludedCategoriesRaw = it.joinToString("\n")
+                                    },
                                     // 每一行各自挂一个变形源，点开就从那一行长成整屏。
                                     comicRowModifier = { key ->
                                         with(shared) { overlayBounds(key, contentScope) }
@@ -857,6 +901,12 @@ fun HomeShell(
                                     onTagsChange = { tagPageTagsRaw = it.joinToString("\n") },
                                     excludedTags = tagPageExcludedTags,
                                     onExcludedTagsChange = { tagPageExcludedTagsRaw = it.joinToString("\n") },
+                                    categories = tagPageCategories,
+                                    onCategoriesChange = { tagPageCategoriesRaw = it.joinToString("\n") },
+                                    excludedCategories = tagPageExcludedCategories,
+                                    onExcludedCategoriesChange = {
+                                        tagPageExcludedCategoriesRaw = it.joinToString("\n")
+                                    },
                                     comicRowModifier = { key ->
                                         with(shared) { overlayBounds(key, contentScope) }
                                     },

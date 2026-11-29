@@ -86,19 +86,33 @@ class SessionStore(private val kv: KeyValueStore = platformKeyValueStore()) {
         kv.put(KEY_ACCOUNTS, null)
     }
 
-    private fun parseAccounts(raw: String?): List<SavedAccount> =
-        raw.orEmpty()
-            .split(RECORD_SEPARATOR)
-            .mapNotNull { record ->
-                val split = record.indexOf(FIELD_SEPARATOR)
+    private fun parseAccounts(raw: String?): List<SavedAccount> {
+        val text = raw.orEmpty()
+        if (text.isBlank()) return emptyList()
+        // 老格式拿 \u0002 / \u0001 当分隔符。控制字符会把 SharedPreferences 那份 XML 写坏，
+        // 所以换成了可见字符；读到老数据就按老格式拆一遍，下次写入自然转成新格式。
+        if (text.indexOf(LEGACY_RECORD_SEP) >= 0) {
+            return text.split(LEGACY_RECORD_SEP).mapNotNull { record ->
+                val split = record.indexOf(LEGACY_FIELD_SEP)
                 if (split <= 0 || split == record.lastIndex) return@mapNotNull null
                 val account = record.substring(0, split)
                 val token = record.substring(split + 1)
                 if (token.isBlank()) null else SavedAccount(account, token)
             }
+        }
+        return text.split(STORE_RECORD_SEP).mapNotNull { record ->
+            val parts = record.split(STORE_FIELD_SEP)
+            if (parts.size < 2) return@mapNotNull null
+            val account = storeUnescape(parts.first())
+            val token = storeUnescape(parts.drop(1).joinToString(STORE_FIELD_SEP))
+            if (account.isBlank() || token.isBlank()) null else SavedAccount(account, token)
+        }
+    }
 
     private fun encodeAccounts(list: List<SavedAccount>): String =
-        list.joinToString(RECORD_SEPARATOR.toString()) { it.account + FIELD_SEPARATOR + it.token }
+        list.joinToString(STORE_RECORD_SEP) {
+            storeEscape(it.account) + STORE_FIELD_SEP + storeEscape(it.token)
+        }
 
     private companion object {
         const val KEY_TOKEN = "auth.token"
@@ -106,9 +120,9 @@ class SessionStore(private val kv: KeyValueStore = platformKeyValueStore()) {
         const val KEY_REMEMBER = "auth.remember"
         const val KEY_ACCOUNTS = "auth.accounts"
 
-        /** 账号名和令牌里都不会出现控制字符，拿来当分隔符最省事，也不用引入序列化。 */
-        const val RECORD_SEPARATOR = '\u0002'
-        const val FIELD_SEPARATOR = '\u0001'
+        /** 老版本用的分隔符，只为了把已存的数据读出来。 */
+        const val LEGACY_RECORD_SEP = '\u0002'
+        const val LEGACY_FIELD_SEP = '\u0001'
 
         /** 留着切换的账号不需要太多，十条够用了。 */
         const val MAX_ACCOUNTS = 10

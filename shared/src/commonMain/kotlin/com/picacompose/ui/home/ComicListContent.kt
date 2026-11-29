@@ -90,6 +90,12 @@ fun ComicListContent(
     /** 标签黑名单：带这些标签的本子不要。服务端不支持排除，全在本地筛。 */
     excludedTags: List<String> = emptyList(),
     onExcludedTagsChange: (List<String>) -> Unit = {},
+    /** 分类白名单：多个分类要同时包含。接口只认单个分类，其余在本地过。 */
+    categories: List<String> = emptyList(),
+    onCategoriesChange: (List<String>) -> Unit = {},
+    /** 分类黑名单：带这些分类的本子不要，全在本地筛。 */
+    excludedCategories: List<String> = emptyList(),
+    onExcludedCategoriesChange: (List<String>) -> Unit = {},
     /** 点一本就打开详情页；第二个参数是这一行的变形 key。 */
     onOpenComic: (ComicSummary, String) -> Unit = { _, _ -> },
     /** 给每一行挂变形源：详情页的 key 和它配对，点开从这一行长成整屏。 */
@@ -302,13 +308,17 @@ fun ComicListContent(
             finished = finished,
             tags = tags,
             excludedTags = excludedTags,
+            categories = categories,
+            excludedCategories = excludedCategories,
             tagSuggestions = tagSuggestions,
-            onApply = { newSort, newFinished, newTags, newExcluded, _, _ ->
+            onApply = { newSort, newFinished, newTags, newExcluded, newCategories, newExcludedCategories ->
                 showFilter = false
                 onSortChange(newSort)
                 onFinishedChange(newFinished)
                 onTagsChange(newTags)
                 onExcludedTagsChange(newExcluded)
+                onCategoriesChange(newCategories)
+                onExcludedCategoriesChange(newExcludedCategories)
             },
             onDismiss = { showFilter = false },
         )
