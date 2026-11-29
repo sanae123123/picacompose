@@ -49,6 +49,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.picacompose.data.ContentFilter
+import com.picacompose.data.CustomQuery
 import com.picacompose.data.SearchHistory
 import com.picacompose.data.pica
 import com.picacompose.ui.components.PicaTextField
@@ -75,8 +76,8 @@ class SearchState {
     var keyword by mutableStateOf("")
         private set
 
-    /** 这次搜索真正用的词：单个关键词就一条，自定义分类合并搜索会是好几条。 */
-    var keywords by mutableStateOf<List<String>>(emptyList())
+    /** 这次搜索真正用的条件：搜索框自己搜是一条，自定义分类进来会是好几条。 */
+    var queries by mutableStateOf<List<CustomQuery>>(emptyList())
         private set
 
     /** 排序方式，null 就是服务端原来的顺序（和本子列表那套一样）。 */
@@ -128,44 +129,48 @@ class SearchState {
     fun submit(text: String = query) {
         val next = text.trim()
         if (next.isEmpty()) return
-        submitWords(listOf(next))
+        // 搜索框自己搜就一条条件，带上当下选好的排序 / 完结 / 标签。
+        submitQueries(listOf(CustomQuery(next, sort, finished.value, tags, excludedTags)))
     }
 
     /**
-     * 多个词一起搜：每个词各拉一页合起来，同一个本子只留一份。
+     * 多条条件一起搜：每条各拉一页，结果合起来。
      *
-     * 自定义分类存了好几条条件时走这里；单关键词也走，少一条分支。
+     * 自定义分类带好各自筛选进来走这里；搜索框自己搜就一条，少一条分支。
      */
-    fun submitWords(words: List<String>) {
-        val clean = words.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+    fun submitQueries(input: List<CustomQuery>) {
+        val clean = input
+            .map { it.copy(keyword = it.keyword.trim()) }
+            .filter { it.keyword.isNotEmpty() }
         if (clean.isEmpty()) return
-        query = clean.joinToString(" ")
-        if (clean == keywords && pager != null) return
-        keywords = clean
-        keyword = clean.joinToString(" ")
-        SearchHistory.add(clean.first())
-        pager = pagerFor(clean, sort)
+        query = clean.joinToString(" ") { it.keyword }
+        if (clean == queries && pager != null) return
+        queries = clean
+        keyword = query
+        SearchHistory.add(clean.first().keyword)
+        pager = pagerFor(clean)
     }
 
-    /** 换排序：同一个关键词按新顺序重搜一遍，没搜过就只记下来。 */
+    /** 换排序：所有条件跟着改，重搜一遍；没搜过就只记下来，下次提交带上。 */
     fun onSortChange(value: String?) {
         if (value == sort) return
         sort = value
-        if (keywords.isEmpty()) return
-        pager = pagerFor(keywords, value)
+        if (queries.isEmpty()) return
+        queries = queries.map { it.copy(sort = value) }
+        pager = pagerFor(queries)
     }
 
-    /** 设置里切了内容过滤：同一个关键词按新条件重搜一遍，别把旧结果留在屏幕上。 */
+    /** 设置里切了内容过滤：同一批条件按新条件重搜一遍，别把旧结果留在屏幕上。 */
     fun reloadForContentFilter() {
-        if (keywords.isEmpty() || pager == null) return
-        pager = pagerFor(keywords, sort)
+        if (queries.isEmpty() || pager == null) return
+        pager = pagerFor(queries)
     }
 
     /** 关掉搜索页时清空：词、排序、结果都回到刚进来的样子，热搜词留着不用重拉。 */
     fun reset() {
         query = ""
         keyword = ""
-        keywords = emptyList()
+        queries = emptyList()
         sort = null
         finished = ComicFinished.All
         tags = emptyList()
@@ -174,28 +179,31 @@ class SearchState {
         focusPending = false
     }
 
-    /** 换排序：同一个关键词按新顺序重搜一遍，没搜过就只记下来。 */
+    /** 换完结筛选，所有条件跟着改。 */
     fun onFinishedChange(value: ComicFinished) {
         if (value == finished) return
         finished = value
-        if (keywords.isEmpty()) return
-        pager = pagerFor(keywords, sort)
+        if (queries.isEmpty()) return
+        queries = queries.map { it.copy(finished = value.value) }
+        pager = pagerFor(queries)
     }
 
-    /** 换标签筛选，同样的关键词重搜。 */
+    /** 换标签筛选，所有条件跟着改。 */
     fun onTagsChange(value: List<String>) {
         if (value == tags) return
         tags = value
-        if (keywords.isEmpty()) return
-        pager = pagerFor(keywords, sort)
+        if (queries.isEmpty()) return
+        queries = queries.map { it.copy(tags = value) }
+        pager = pagerFor(queries)
     }
 
-    /** 换标签黑名单，同样的关键词重搜。 */
+    /** 换标签黑名单，所有条件跟着改。 */
     fun onExcludedTagsChange(value: List<String>) {
         if (value == excludedTags) return
         excludedTags = value
-        if (keywords.isEmpty()) return
-        pager = pagerFor(keywords, sort)
+        if (queries.isEmpty()) return
+        queries = queries.map { it.copy(excludedTags = value) }
+        pager = pagerFor(queries)
     }
 
     /**
@@ -204,42 +212,53 @@ class SearchState {
      * 搜索接口不吃完结和标签，所以这两样交给 [Pager] 的 filter 在本地筛；页数、总数
      * 仍按服务端那套走，一页筛得只剩几条时会自己接着往下翻，不会一屏见底。
      */
-    private fun pagerFor(words: List<String>, sort: String?): Pager<ComicSummary> {
-        val want = finished.value
-        val wantedTags = tags
-        val unwantedTags = excludedTags
-        // 完结、标签、内容过滤都在本地筛；全是放行条件也照样过一遍 filter，
-        // 这样筛得太狠时 Pager 会自己多翻几页。
-        val filter: (ComicSummary) -> Boolean = { comic ->
-            val finishedOk = want == null || comic.finished == want
-            val tagsOk = wantedTags.all { tag ->
-                comic.tags.any { it.equals(tag, ignoreCase = true) }
-            }
-            val excludedOk = unwantedTags.none { tag ->
-                comic.tags.any { it.equals(tag, ignoreCase = true) }
-            }
-            finishedOk && tagsOk && excludedOk && ContentFilter.allows(comic)
-        }
+    private fun pagerFor(conditions: List<CustomQuery>): Pager<ComicSummary> {
+        // 条件自己的完结 / 标签在 load 里按条筛，内容过滤是全局开关，交给 Pager 的 filter，
+        // 这样筛得太狠时它还会自己多翻几页。
+        val filter: (ComicSummary) -> Boolean = { ContentFilter.allows(it) }
         return Pager(
             load = { page ->
-                // 每个词各要第 page 页，拼成一页。某个词喷了就拿空的顶上，
+                // 每条条件各要第 page 页，筛完再拼。某条喷了就拿空的顶上，
                 // 不能让一条挂掉把整页都拖没。
-                val results = words.map { word ->
-                    catchingLoad {
-                        pica.comics.advancedSearch(keyword = word, sort = sort, page = page)
+                val groups = conditions.map { condition ->
+                    val paged = catchingLoad {
+                        pica.comics.advancedSearch(
+                            keyword = condition.keyword,
+                            sort = condition.sort,
+                            page = page,
+                        )
                     }.getOrDefault(Paged())
+                    Paged(
+                        total = paged.total,
+                        limit = paged.limit,
+                        page = page,
+                        pages = paged.pages,
+                        docs = paged.docs.filter { matches(condition, it) },
+                    )
                 }
                 Paged(
-                    total = results.sumOf { it.total },
-                    limit = results.firstOrNull()?.limit ?: 0,
+                    total = groups.sumOf { it.total },
+                    limit = groups.firstOrNull()?.limit ?: 0,
                     page = page,
-                    pages = results.maxOfOrNull { it.pages } ?: 0,
-                    docs = results.flatMap { it.docs },
+                    pages = groups.maxOfOrNull { it.pages } ?: 0,
+                    docs = groups.flatMap { it.docs },
                 )
             },
             itemKey = { it.id },
             filter = filter,
         )
+    }
+
+    /** 一条条件的完结 / 标签在本地怎么筛。 */
+    private fun matches(condition: CustomQuery, comic: ComicSummary): Boolean {
+        val finishedOk = condition.finished == null || comic.finished == condition.finished
+        val tagsOk = condition.tags.all { tag ->
+            comic.tags.any { it.equals(tag, ignoreCase = true) }
+        }
+        val excludedOk = condition.excludedTags.none { tag ->
+            comic.tags.any { it.equals(tag, ignoreCase = true) }
+        }
+        return finishedOk && tagsOk && excludedOk
     }
 
     /** 热搜词只问一次，没拿到就不摆那一块，不挡搜索。 */

@@ -56,6 +56,7 @@ import androidx.compose.ui.window.Dialog
 import com.picacompose.data.HiddenSections
 import com.picacompose.data.CustomCategories
 import com.picacompose.data.CustomCategory
+import com.picacompose.data.CustomQuery
 import com.picacompose.data.SectionOrder
 import com.picacompose.data.pica
 import com.picacompose.picaapi.model.Category
@@ -99,7 +100,7 @@ private fun isCustomCategoryId(id: String): Boolean = id.startsWith(CustomCatego
 private fun CustomCategory.asCategory(): Category = Category(
     id = CustomCategories.keyOf(name),
     title = name,
-    description = queries.joinToString(" · ").ifBlank { null },
+    description = queries.joinToString(" · ") { it.keyword }.ifBlank { null },
     thumb = null,
     isWeb = false,
     link = null,
@@ -217,7 +218,7 @@ fun CategoriesContent(
     /** 顶栏搜索按钮的变形源：点下去从这颗按钮长成整页搜索。 */
     searchButtonModifier: Modifier = Modifier,
     /** 自定义分类卡点开：把它存的几条条件一起送去搜，结果合并。 */
-    onOpenSearchWith: (List<String>) -> Unit = {},
+    onOpenSearchWith: (List<CustomQuery>) -> Unit = {},
 ) {
     val colors = MiuixTheme.colorScheme
     val scope = rememberCoroutineScope()
@@ -354,7 +355,7 @@ fun CategoriesContent(
                                             // 自定义分类的笔画页只是自己画的，真正要点的是它存的关键词。
                                             CustomCategories.items
                                                 .firstOrNull { it.name == category.title }
-                                                ?.let { onOpenSearchWith(it.queries.ifEmpty { listOf(it.name) }) }
+                                                ?.let { onOpenSearchWith(it.queries.ifEmpty { listOf(CustomQuery(it.name)) }) }
                                         } else {
                                             val link = category.link
                                             if (category.isWeb && !link.isNullOrBlank()) {
@@ -844,9 +845,10 @@ private fun CustomCategoriesDialog(
 }
 
 /**
- * 新建 / 改名字和条件：名称一个框，下面一排条件，可加可删可改。
+ * 新建 / 改名字和条件：名称一个框，下面一排条件，每条带自己的筛选。
  *
- * 条件一条都没有也行 —— 点开分类时直接拿名字去搜。
+ * 筛选面板直接复用搜索页那个，字段和存法都对得上。条件一条都没有也行 ——
+ * 点开分类时直接拿名字去搜。
  */
 @Composable
 private fun CustomCategoryEditor(
@@ -856,6 +858,8 @@ private fun CustomCategoryEditor(
     val colors = MiuixTheme.colorScheme
     var name by remember { mutableStateOf(initial?.name.orEmpty()) }
     var queries by remember { mutableStateOf(initial?.queries.orEmpty()) }
+    // 点筛选按钮时记下是第几条，面板关掉再清。
+    var filterIndex by remember { mutableStateOf<Int?>(null) }
     val canSave = CustomCategories.isNameUsable(name)
 
     PicaAlertDialog(
@@ -882,17 +886,33 @@ private fun CustomCategoryEditor(
                     color = colors.onSurfaceSecondary,
                 )
                 Spacer(Modifier.height(8.dp))
-                queries.forEachIndexed { index, value ->
+                queries.forEachIndexed { index, query ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         PicaTextField(
-                            value = value,
+                            value = query.keyword,
                             onValueChange = { text ->
-                                queries = queries.toMutableList().also { it[index] = text }
+                                queries = queries.toMutableList()
+                                    .also { it[index] = it[index].copy(keyword = text) }
                             },
                             placeholder = "关键词",
                             singleLine = true,
                             modifier = Modifier.weight(1f),
                         )
+                        // 设过筛选的词打个勾，不然看不出这条带条件。
+                        if (query.hasFilter) {
+                            PicaGlyph(
+                                icon = PicaIcon.Check,
+                                modifier = Modifier.size(14.dp),
+                                tint = colors.primary,
+                            )
+                        }
+                        PicaIconButton(onClick = { filterIndex = index }) {
+                            PicaGlyph(
+                                icon = PicaIcon.Filter,
+                                modifier = Modifier.size(16.dp),
+                                tint = colors.onSurfaceSecondary,
+                            )
+                        }
                         PicaIconButton(onClick = {
                             queries = queries.filterIndexed { i, _ -> i != index }
                         }) {
@@ -905,7 +925,7 @@ private fun CustomCategoryEditor(
                     }
                     Spacer(Modifier.height(8.dp))
                 }
-                PicaTextButton(onClick = { queries = queries + "" }) {
+                PicaTextButton(onClick = { queries = queries + CustomQuery("") }) {
                     Text("添加条件")
                 }
             }
@@ -927,4 +947,34 @@ private fun CustomCategoryEditor(
             }
         },
     )
+
+    // 筛选面板：跟搜索页的同一个，只是目标换成草稿里的第几条。
+    val editingIndex = filterIndex
+    val editingQuery = editingIndex?.let { queries.getOrNull(it) }
+    if (editingIndex != null && editingQuery != null) {
+        ComicFilterDialog(
+            sort = editingQuery.sort,
+            finished = when (editingQuery.finished) {
+                true -> ComicFinished.Finished
+                false -> ComicFinished.Ongoing
+                null -> ComicFinished.All
+            },
+            tags = editingQuery.tags,
+            excludedTags = editingQuery.excludedTags,
+            // 自定义分类还没有结果集，候选标签先空着，手输照样能用。
+            tagSuggestions = emptyList(),
+            onApply = { newSort, newFinished, newTags, newExcluded ->
+                queries = queries.toMutableList().also {
+                    it[editingIndex] = it[editingIndex].copy(
+                        sort = newSort,
+                        finished = newFinished.value,
+                        tags = newTags,
+                        excludedTags = newExcluded,
+                    )
+                }
+                filterIndex = null
+            },
+            onDismiss = { filterIndex = null },
+        )
+    }
 }

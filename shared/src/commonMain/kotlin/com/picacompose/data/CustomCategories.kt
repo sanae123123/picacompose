@@ -5,14 +5,33 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 
 /**
+ * 一条搜索条件：一个关键词，外加它自己那套筛选。
+ *
+ * 一个自定义分类能挂好几条，点开时每条各搜一遍再合到一起。筛选字段跟搜索页
+ * 那套面板一一对应，只是不依赖 UI 层的类型，存的全是服务端参数。
+ */
+data class CustomQuery(
+    val keyword: String,
+    /** 排序：服务端的 `s` 参数，null 就是默认顺序。 */
+    val sort: String? = null,
+    /** 完结：null 不筛，true 只要已完结，false 只要连载中。 */
+    val finished: Boolean? = null,
+    val tags: List<String> = emptyList(),
+    val excludedTags: List<String> = emptyList(),
+) {
+    /** 有没有设过筛选：列表上要标一下，不然看不出这条带条件。 */
+    val hasFilter: Boolean
+        get() = sort != null || finished != null || tags.isNotEmpty() || excludedTags.isNotEmpty()
+}
+
+/**
  * 一个自定义分类：名字自己起，里面存一批搜索条件。
  *
- * 点开的时候每个词各搜一遍，结果合到一个列表里。条件是几条就搜几遍，
- * 一条也没有就拿名字当词去搜。
+ * 条件是几条就搜几遍；一条也没有就拿名字当词去搜。
  */
 data class CustomCategory(
     val name: String,
-    val queries: List<String>,
+    val queries: List<CustomQuery>,
 )
 
 /**
@@ -28,7 +47,7 @@ object CustomCategories {
         private set
 
     /** 加一条；重名就替换掉原来那条。名字为空直接忽略，条件允许一条都没有。 */
-    fun add(name: String, queries: List<String>) {
+    fun add(name: String, queries: List<CustomQuery>) {
         val cleanName = name.trim()
         if (cleanName.isEmpty()) return
         // 新加的顶到最前面：列表和排序记录都按这个来。
@@ -58,7 +77,7 @@ object CustomCategories {
      *
      * 旧名字在排序记录里的 key 会留一条用不上的记录 —— 不影响显示，先不扫。
      */
-    fun rename(oldName: String, newName: String, queries: List<String>) {
+    fun rename(oldName: String, newName: String, queries: List<CustomQuery>) {
         val clean = newName.trim()
         if (clean.isEmpty()) return
         val target = items.firstOrNull { it.name == oldName } ?: return
@@ -69,25 +88,85 @@ object CustomCategories {
         save()
     }
 
-    /** 去掉空的、重复的条件，顺带把首尾空格剪了。 */
-    private fun cleanQueries(queries: List<String>): List<String> =
-        queries.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+    /** 去掉空词、整条重复的条件，顺带把首尾空格剪了。 */
+    private fun cleanQueries(queries: List<CustomQuery>): List<CustomQuery> =
+        queries
+            .map { it.copy(keyword = it.keyword.trim(), tags = it.tags.distinct(), excludedTags = it.excludedTags.distinct()) }
+            .filter { it.keyword.isNotEmpty() }
+            .distinct()
 
     private fun save() {
-        // 一行一条：名字在最前，后面跟着它的条件，用一个制表符隔开。
-        kv.put(KEY, items.joinToString("\n") { (listOf(it.name) + it.queries).joinToString("\t") })
+        kv.put(KEY, items.joinToString(LINE_SEP) { encode(it) })
     }
 
+    /**
+     * 一行一个分类：名字在最前，后面跟着它的每一条条件。
+     *
+     * 分隔符全用不可见字符 —— 词和标签里带逗号、竖线都无所谓，制表符换行也不会串行。
+     */
+    private fun encode(category: CustomCategory): String =
+        (listOf(category.name) + category.queries.map(::encodeQuery)).joinToString(QUERY_SEP)
+
+    private fun encodeQuery(query: CustomQuery): String = listOf(
+        query.keyword,
+        query.sort.orEmpty(),
+        when (query.finished) {
+            null -> ""
+            true -> "1"
+            false -> "0"
+        },
+        query.tags.joinToString(TAG_SEP),
+        query.excludedTags.joinToString(TAG_SEP),
+    ).joinToString(FIELD_SEP)
+
     private fun load(): List<CustomCategory> =
-        kv.get(KEY)?.split('\n')?.mapNotNull { line ->
-            val parts = line.split('\t')
-            if (parts.isEmpty() || parts[0].isBlank()) null
-            else CustomCategory(parts[0], parts.drop(1).filter { it.isNotBlank() })
+        kv.get(KEY)?.split(LINE_SEP)?.mapNotNull { line ->
+            if (line.isBlank()) null else decode(line)
         }.orEmpty()
 
-    /** 名字里带制表符或换行会把存储格式弄乱，存之前挡掉。 */
-    fun isNameUsable(name: String): Boolean =
-        name.isNotBlank() && !name.contains('\t') && !name.contains('\n')
+    private fun decode(line: String): CustomCategory? {
+        // 老格式是「名字 \t 一个词」，没有条件分隔符。读成一条不带筛选的条件，
+        // 下次保存就自动换成新格式了。
+        if (!line.contains(QUERY_SEP)) {
+            val parts = line.split('\t')
+            val name = parts.firstOrNull().orEmpty()
+            if (name.isBlank()) return null
+            return CustomCategory(name, parts.drop(1).filter { it.isNotBlank() }.map { CustomQuery(it) })
+        }
+        val parts = line.split(QUERY_SEP)
+        val name = parts.firstOrNull().orEmpty()
+        if (name.isBlank()) return null
+        return CustomCategory(name, parts.drop(1).filter { it.isNotEmpty() }.map(::decodeQuery))
+    }
+
+    private fun decodeQuery(raw: String): CustomQuery {
+        val parts = raw.split(FIELD_SEP)
+        fun at(index: Int) = parts.getOrNull(index).orEmpty()
+        fun splitTags(index: Int) = at(index).split(TAG_SEP).filter { it.isNotBlank() }
+        return CustomQuery(
+            keyword = at(0),
+            sort = at(1).ifBlank { null },
+            finished = when (at(2)) {
+                "1" -> true
+                "0" -> false
+                else -> null
+            },
+            tags = splitTags(3),
+            excludedTags = splitTags(4),
+        )
+    }
+
+    /** 名字里带分隔符会把存储格式弄乱，存之前挡掉。 */
+    fun isNameUsable(name: String): Boolean = name.isNotBlank() && name.none { it in FORBIDDEN }
+
+    private val FORBIDDEN = setOf('\t', '\n', QUERY_SEP_CHAR, FIELD_SEP_CHAR, TAG_SEP_CHAR)
 
     private const val KEY = "categories.custom"
+    private const val LINE_SEP = "\n"
+    private const val QUERY_SEP_CHAR = '\u0001'
+    private const val FIELD_SEP_CHAR = '\u0002'
+    private const val TAG_SEP_CHAR = '\u0003'
+    private const val QUERY_SEP = "\u0001"
+    private const val FIELD_SEP = "\u0002"
+    private const val TAG_SEP = "\u0003"
 }

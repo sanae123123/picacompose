@@ -676,9 +676,9 @@ fun HomeShell(
                                             searchState.requestFocus()
                                             overlayOrdinal = OverlayPage.Search.ordinal
                                         },
-                                        // 自定义分类：把存的条件一起送去搜，结果合并。
-                                        onOpenSearchWith = { words ->
-                                            searchState.submitWords(words)
+                                        // 自定义分类：把存的条件连筛选一起送去搜，结果合并。
+                                        onOpenSearchWith = { conditions ->
+                                            searchState.submitQueries(conditions)
                                             overlayOrdinal = OverlayPage.Search.ordinal
                                         },
                                         onOpenGames = {
