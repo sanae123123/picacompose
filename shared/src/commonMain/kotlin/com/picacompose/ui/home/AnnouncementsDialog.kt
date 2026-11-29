@@ -234,7 +234,10 @@ private fun AnnouncementList(
     val listState = rememberLazyListState()
     // 滚到倒数第二条就预取，等真到底再拉中间会空一段。
     // 上页失败后不再自动重试，交给下面的「重试」按钮，否则会一直循环打。
-    val shouldLoad by remember {
+    //
+    // remember 的 key 必须带上这几个值：不加的话 derivedStateOf 里捕获的是首次组合时的快照，
+    // 而首屏数据回来之前 hasMore 一直是 false，之后永远不会重新算，滚到底也不会加载。
+    val shouldLoad by remember(items.size, hasMore, loadingMore, moreError) {
         derivedStateOf {
             if (!hasMore || loadingMore || moreError != null) false
             else (listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= items.size - 2
