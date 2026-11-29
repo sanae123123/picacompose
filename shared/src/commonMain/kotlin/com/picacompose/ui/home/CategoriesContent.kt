@@ -355,7 +355,7 @@ fun CategoriesContent(
                                             // 自定义分类的笔画页只是自己画的，真正要点的是它存的关键词。
                                             CustomCategories.items
                                                 .firstOrNull { it.name == category.title }
-                                                ?.let { onOpenSearchWith(it.queries.ifEmpty { listOf(CustomQuery(it.name)) }) }
+                                                ?.let { onOpenSearchWith(it.queries) }
                                         } else {
                                             val link = category.link
                                             if (category.isWeb && !link.isNullOrBlank()) {
