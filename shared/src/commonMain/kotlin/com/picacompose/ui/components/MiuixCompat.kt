@@ -29,6 +29,7 @@ fun PicaAlertDialog(
     confirmButton: @Composable () -> Unit = {},
     dismissButton: (@Composable () -> Unit)? = null,
     pop: DialogPop? = null,
+    leadingButton: (@Composable () -> Unit)? = null,
 ) {
     SkinRegistry.current.renderer.AlertDialog(
         onDismissRequest = onDismissRequest,
@@ -38,6 +39,7 @@ fun PicaAlertDialog(
         confirmButton = confirmButton,
         dismissButton = dismissButton,
         pop = pop,
+        leadingButton = leadingButton,
     )
 }
 

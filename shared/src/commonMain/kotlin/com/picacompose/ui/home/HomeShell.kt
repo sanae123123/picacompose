@@ -59,12 +59,14 @@ import androidx.compose.ui.unit.dp
 import com.picacompose.data.pica
 import com.picacompose.picaapi.model.ComicSummary
 import com.picacompose.picaapi.model.UserProfile
+import com.picacompose.data.FilterPresets
 import com.picacompose.data.ContentFilter
 import com.picacompose.data.HelpPages
 import com.picacompose.data.LocalHttpServer
 import com.picacompose.data.NoticeUnread
 import com.picacompose.data.keepImageIpsFresh
 import com.picacompose.data.refreshImageHost
+import com.picacompose.data.hitsKeyword
 import com.picacompose.ui.components.PicaToast
 import com.picacompose.ui.components.PicaBackdrop
 import com.picacompose.ui.components.PicaGlyph
@@ -180,31 +182,80 @@ fun HomeShell(
     var comicTitle by rememberSaveable { mutableStateOf("") }
     var comicLabel by rememberSaveable { mutableStateOf("") }
     var comicKey by rememberSaveable { mutableStateOf("comicsPage") }
+    // 首次进来的这套条件来自「默认规则」那条预设 —— 它出厂是全空的，用户在面板里
+    // 改过之后，下次冷启动就照着新的来，不用每次手动套一遍。
+    val defaultRule = remember { FilterPresets.defaultQuery }
     // 默认按最新排；服务端的原顺序在筛选里还留着（「默认」那一项）。
-    var comicSort by rememberSaveable { mutableStateOf<String?>("dd") }
+    var comicSort by rememberSaveable { mutableStateOf<String?>(defaultRule.sort ?: "dd") }
     // 完结筛选是枚举，rememberSaveable 能直接存；换排序 / 换筛选都会换一个 pager，从头拉。
-    var comicFinished by rememberSaveable { mutableStateOf(ComicFinished.All) }
+    var comicFinished by rememberSaveable {
+        mutableStateOf(
+            ComicFinished.entries.firstOrNull { it.value == defaultRule.finished } ?: ComicFinished.All,
+        )
+    }
     // 标签筛选：多个标签要求同时包含。服务端只认一个 `t`，所以第一个丢给接口，其余在本地筛。
     // rememberSaveable 存 List 不稳，用换行拼成一个字符串。
-    var comicTagsRaw by rememberSaveable { mutableStateOf("") }
+    var comicTagsRaw by rememberSaveable { mutableStateOf(defaultRule.tags.joinToString("\n")) }
     val comicTags = remember(comicTagsRaw) {
         comicTagsRaw.split('\n').filter { it.isNotBlank() }
     }
     // 标签黑名单：带这些标签的本子不要。服务端不支持排除，本地筛。
-    var comicExcludedTagsRaw by rememberSaveable { mutableStateOf("") }
+    var comicExcludedTagsRaw by rememberSaveable {
+        mutableStateOf(defaultRule.excludedTags.joinToString("\n"))
+    }
     val comicExcludedTags = remember(comicExcludedTagsRaw) {
         comicExcludedTagsRaw.split('\n').filter { it.isNotBlank() }
     }
     // 分类筛选：多个分类要求同时包含。接口的 c 只认一个分类（页面本身就是那么来的），
     // 所以这里筛的全在本地过一遍。
-    var comicCategoriesRaw by rememberSaveable { mutableStateOf("") }
+    var comicCategoriesRaw by rememberSaveable {
+        mutableStateOf(defaultRule.categories.joinToString("\n"))
+    }
     val comicCategories = remember(comicCategoriesRaw) {
         comicCategoriesRaw.split('\n').filter { it.isNotBlank() }
     }
-    var comicExcludedCategoriesRaw by rememberSaveable { mutableStateOf("") }
+    var comicExcludedCategoriesRaw by rememberSaveable {
+        mutableStateOf(defaultRule.excludedCategories.joinToString("\n"))
+    }
     val comicExcludedCategories = remember(comicExcludedCategoriesRaw) {
         comicExcludedCategoriesRaw.split('\n').filter { it.isNotBlank() }
     }
+    // 关键词筛选：看标题、作者和简介里的字。标签和分类管不到的词走这条。
+    var comicKeywordsRaw by rememberSaveable {
+        mutableStateOf(defaultRule.keywords.joinToString("\n"))
+    }
+    val comicKeywords = remember(comicKeywordsRaw) {
+        comicKeywordsRaw.split('\n').filter { it.isNotBlank() }
+    }
+    var comicExcludedKeywordsRaw by rememberSaveable {
+        mutableStateOf(defaultRule.excludedKeywords.joinToString("\n"))
+    }
+    val comicExcludedKeywords = remember(comicExcludedKeywordsRaw) {
+        comicExcludedKeywordsRaw.split('\n').filter { it.isNotBlank() }
+    }
+
+    /**
+     * 把本子列表的筛选器清回初始状态。
+     *
+     * 这些条件只对「这一次翻列表」有效，不是设置：页面一关就该忘掉，下次进来
+     * 不该还挂着上次筛剩的标签和词。打开入口和返回箭头都要调 —— 只清一边不够，
+     * 从底栏切走、点别的磁贴进来都不会经过返回箭头。
+     */
+    fun resetComicFilter() {
+        // 回「默认规则」而不是回到全空 —— 那条预设就是干这个用的，改过它之后
+        // 清筛选也应该回到改过的样子。
+        val base = FilterPresets.defaultQuery
+        comicSort = base.sort ?: "dd"
+        comicFinished = ComicFinished.entries.firstOrNull { it.value == base.finished }
+            ?: ComicFinished.All
+        comicTagsRaw = base.tags.joinToString("\n")
+        comicExcludedTagsRaw = base.excludedTags.joinToString("\n")
+        comicCategoriesRaw = base.categories.joinToString("\n")
+        comicExcludedCategoriesRaw = base.excludedCategories.joinToString("\n")
+        comicKeywordsRaw = base.keywords.joinToString("\n")
+        comicExcludedKeywordsRaw = base.excludedKeywords.joinToString("\n")
+    }
+
     // 内容过滤开关的版本号：切完开关把列表重拉一遍，别把旧结果留在屏幕上。
     val contentFilterVersion = ContentFilter.version
     val comicPager = remember(
@@ -215,12 +266,16 @@ fun HomeShell(
         comicExcludedTagsRaw,
         comicCategoriesRaw,
         comicExcludedCategoriesRaw,
+        comicKeywordsRaw,
+        comicExcludedKeywordsRaw,
         contentFilterVersion,
     ) {
         val extraTags = comicTags.drop(1)
         val excluded = comicExcludedTags
         val includeCategories = comicCategories
         val excludeCategories = comicExcludedCategories
+        val includeWords = comicKeywords
+        val excludeWords = comicExcludedKeywords
         Pager(
             load = { page ->
                 pica.comics.list(
@@ -242,6 +297,8 @@ fun HomeShell(
                     excludeCategories.none { name ->
                         comic.categories.any { it.equals(name, ignoreCase = true) }
                     } &&
+                    includeWords.all { comic.hitsKeyword(it) } &&
+                        excludeWords.none { comic.hitsKeyword(it) } &&
                     ContentFilter.allows(comic)
             },
         )
@@ -270,6 +327,29 @@ fun HomeShell(
     val tagPageExcludedCategories = remember(tagPageExcludedCategoriesRaw) {
         tagPageExcludedCategoriesRaw.split('\n').filter { it.isNotBlank() }
     }
+    var tagPageKeywordsRaw by rememberSaveable { mutableStateOf("") }
+    val tagPageKeywords = remember(tagPageKeywordsRaw) {
+        tagPageKeywordsRaw.split('\n').filter { it.isNotBlank() }
+    }
+    var tagPageExcludedKeywordsRaw by rememberSaveable { mutableStateOf("") }
+    val tagPageExcludedKeywords = remember(tagPageExcludedKeywordsRaw) {
+        tagPageExcludedKeywordsRaw.split('\n').filter { it.isNotBlank() }
+    }
+
+    /** 标签结果页的筛选器复位。它每次进来都带着新的标签 / 作者 / 汉化组，
+     *  但排序、分类和关键词是上一次剩下的，一样得清。 */
+    fun resetTagPageFilter() {
+        val base = FilterPresets.defaultQuery
+        tagPageSort = base.sort ?: "dd"
+        tagPageFinished = ComicFinished.entries.firstOrNull { it.value == base.finished }
+            ?: ComicFinished.All
+        tagPageTagsRaw = base.tags.joinToString("\n")
+        tagPageExcludedTagsRaw = base.excludedTags.joinToString("\n")
+        tagPageCategoriesRaw = base.categories.joinToString("\n")
+        tagPageExcludedCategoriesRaw = base.excludedCategories.joinToString("\n")
+        tagPageKeywordsRaw = base.keywords.joinToString("\n")
+        tagPageExcludedKeywordsRaw = base.excludedKeywords.joinToString("\n")
+    }
     val tagPagePager = remember(
         tagPageTagsRaw,
         tagPageAuthor,
@@ -279,12 +359,16 @@ fun HomeShell(
         tagPageExcludedTagsRaw,
         tagPageCategoriesRaw,
         tagPageExcludedCategoriesRaw,
+        tagPageKeywordsRaw,
+        tagPageExcludedKeywordsRaw,
         contentFilterVersion,
     ) {
         val extraTags = tagPageTags.drop(1)
         val excluded = tagPageExcludedTags
         val includeCategories = tagPageCategories
         val excludeCategories = tagPageExcludedCategories
+        val includeWords = tagPageKeywords
+        val excludeWords = tagPageExcludedKeywords
         Pager(
             load = { page ->
                 pica.comics.list(
@@ -308,6 +392,8 @@ fun HomeShell(
                     excludeCategories.none { name ->
                         comic.categories.any { it.equals(name, ignoreCase = true) }
                     } &&
+                    includeWords.all { comic.hitsKeyword(it) } &&
+                        excludeWords.none { comic.hitsKeyword(it) } &&
                     ContentFilter.allows(comic)
             },
         )
@@ -707,21 +793,15 @@ fun HomeShell(
                                         onOpenCategory = { category ->
                                             comicTitle = category.title
                                             comicLabel = category.title
-                                            comicSort = "dd"
-                                            comicFinished = ComicFinished.All
-                                            comicTagsRaw = ""
-                                            comicExcludedTagsRaw = ""
                                             comicKey = categoryTileKey(category)
+                                            resetComicFilter()
                                             overlayOrdinal = OverlayPage.Comics.ordinal
                                         },
                                         onOpenLatest = {
                                             comicTitle = ""
                                             comicLabel = "最新更新"
-                                            comicSort = "dd"
-                                            comicFinished = ComicFinished.All
-                                            comicTagsRaw = ""
-                                            comicExcludedTagsRaw = ""
                                             comicKey = "latestTile"
+                                            resetComicFilter()
                                             overlayOrdinal = OverlayPage.Comics.ordinal
                                         },
                                         onOpenRandom = {
@@ -865,7 +945,9 @@ fun HomeShell(
                                 OverlayPage.Messages -> MessagesContent(
                                     pager = messagePager,
                                     listState = messageListState,
-                                    onBack = { overlayOrdinal = OverlayPage.None.ordinal },
+                                    onBack = {
+                                        overlayOrdinal = OverlayPage.None.ordinal
+                                    },
                                     onNewestLoaded = noticeUnread::markSeen,
                                 )
 
@@ -918,6 +1000,12 @@ fun HomeShell(
                                     categories = comicCategories,
                                     onCategoriesChange = { comicCategoriesRaw = it.joinToString("\n") },
                                     excludedCategories = comicExcludedCategories,
+                                    keywords = comicKeywords,
+                                    onKeywordsChange = { comicKeywordsRaw = it.joinToString("\n") },
+                                    excludedKeywords = comicExcludedKeywords,
+                                    onExcludedKeywordsChange = {
+                                        comicExcludedKeywordsRaw = it.joinToString("\n")
+                                    },
                                     onExcludedCategoriesChange = {
                                         comicExcludedCategoriesRaw = it.joinToString("\n")
                                     },
@@ -934,7 +1022,11 @@ fun HomeShell(
                                         detailReturnOrdinal = OverlayPage.Comics.ordinal
                                         overlayOrdinal = OverlayPage.Detail.ordinal
                                     },
-                                    onBack = { overlayOrdinal = OverlayPage.None.ordinal },
+                                    onBack = {
+                                        // 关掉就别把筛选留着，下次进来是从头开始的一页。
+                                        resetComicFilter()
+                                        overlayOrdinal = OverlayPage.None.ordinal
+                                    },
                                 )
 
                                 OverlayPage.TagComics -> ComicListContent(
@@ -956,6 +1048,12 @@ fun HomeShell(
                                     categories = tagPageCategories,
                                     onCategoriesChange = { tagPageCategoriesRaw = it.joinToString("\n") },
                                     excludedCategories = tagPageExcludedCategories,
+                                    keywords = tagPageKeywords,
+                                    onKeywordsChange = { tagPageKeywordsRaw = it.joinToString("\n") },
+                                    excludedKeywords = tagPageExcludedKeywords,
+                                    onExcludedKeywordsChange = {
+                                        tagPageExcludedKeywordsRaw = it.joinToString("\n")
+                                    },
                                     onExcludedCategoriesChange = {
                                         tagPageExcludedCategoriesRaw = it.joinToString("\n")
                                     },
@@ -973,6 +1071,7 @@ fun HomeShell(
                                     },
                                     // 还在看原来那本就回详情；在标签页里点过别的本子，就回进详情前的页面。
                                     onBack = {
+                                        resetTagPageFilter()
                                         overlayOrdinal = if (detailComicId == tagPageOriginComicId) {
                                             OverlayPage.Detail.ordinal
                                         } else {
@@ -1190,11 +1289,8 @@ fun HomeShell(
                                                         val clean = name.trim()
                                                         if (clean.isNotBlank()) {
                                                             tagPageAuthor = clean
-                                                            tagPageTagsRaw = ""
                                                             tagPageTeam = ""
-                                                            tagPageExcludedTagsRaw = ""
-                                                            tagPageSort = "dd"
-                                                            tagPageFinished = ComicFinished.All
+                                                            resetTagPageFilter()
                                                             tagPageOriginComicId = detailComicId
                                                             tagPageReturnOrdinal = detailReturnOrdinal
                                                             // 整页的变形 key 跟详情里点的那行作者对上。
@@ -1207,11 +1303,8 @@ fun HomeShell(
                                                         val clean = name.trim()
                                                         if (clean.isNotBlank()) {
                                                             tagPageTeam = clean
-                                                            tagPageTagsRaw = ""
                                                             tagPageAuthor = ""
-                                                            tagPageExcludedTagsRaw = ""
-                                                            tagPageSort = "dd"
-                                                            tagPageFinished = ComicFinished.All
+                                                            resetTagPageFilter()
                                                             tagPageOriginComicId = detailComicId
                                                             tagPageReturnOrdinal = detailReturnOrdinal
                                                             // 整页的变形 key 跟详情里点的那行汉化组对上。
@@ -1223,12 +1316,8 @@ fun HomeShell(
                                                     onSearchTag = { tag ->
                                                         val clean = tag.trim()
                                                         if (clean.isNotBlank()) {
+                                                            resetTagPageFilter()
                                                             tagPageTagsRaw = clean
-                                                            tagPageAuthor = ""
-                                                            tagPageTeam = ""
-                                                            tagPageExcludedTagsRaw = ""
-                                                            tagPageSort = "dd"
-                                                            tagPageFinished = ComicFinished.All
                                                             tagPageOriginComicId = detailComicId
                                                             tagPageReturnOrdinal = detailReturnOrdinal
                                                             // 整页的变形 key 跟详情里点的那块标签对上。

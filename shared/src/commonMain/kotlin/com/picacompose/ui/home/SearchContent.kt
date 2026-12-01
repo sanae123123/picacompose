@@ -113,6 +113,14 @@ class SearchState {
     var excludedCategories by mutableStateOf<List<String>>(emptyList())
         private set
 
+    /** 关键词白名单：标题、作者或简介里要带这些词，本地筛。 */
+    var keywords by mutableStateOf<List<String>>(emptyList())
+        private set
+
+    /** 关键词黑名单：带这些词的本子不要，本地筛。 */
+    var excludedKeywords by mutableStateOf<List<String>>(emptyList())
+        private set
+
     /** 当前关键词的结果分页；null 是还没搜。 */
     var pager by mutableStateOf<Pager<ComicSummary>?>(null)
         private set
@@ -148,7 +156,12 @@ class SearchState {
         if (next.isEmpty()) return
         // 搜索框自己搜就一条条件，带上当下选好的排序 / 完结 / 标签。
         submitQueries(
-            listOf(CustomQuery(next, sort, finished.value, tags, excludedTags, categories, excludedCategories)),
+            listOf(
+                CustomQuery(
+                    next, sort, finished.value, tags, excludedTags, categories, excludedCategories,
+                    keywords, excludedKeywords,
+                ),
+            ),
         )
     }
 
@@ -174,6 +187,8 @@ class SearchState {
             excludedTags = head.excludedTags
             categories = head.categories
             excludedCategories = head.excludedCategories
+            keywords = head.keywords
+            excludedKeywords = head.excludedKeywords
         }
         if (effective == queries && pager != null) {
             // 同一批条件再点一次不算重搜，但「从哪进来的」得跟着换。
@@ -225,6 +240,8 @@ class SearchState {
         excludedTags = emptyList()
         categories = emptyList()
         excludedCategories = emptyList()
+        keywords = emptyList()
+        excludedKeywords = emptyList()
         pager = null
         focusPending = false
     }
@@ -271,6 +288,24 @@ class SearchState {
         excludedCategories = value
         if (queries.isEmpty()) return
         queries = queries.map { it.copy(excludedCategories = value) }
+        pager = pagerFor(queries)
+    }
+
+    /** 换关键词白名单，所有条件跟着改。 */
+    fun onKeywordsChange(value: List<String>) {
+        if (value == keywords) return
+        keywords = value
+        if (queries.isEmpty()) return
+        queries = queries.map { it.copy(keywords = value) }
+        pager = pagerFor(queries)
+    }
+
+    /** 换关键词黑名单，所有条件跟着改。 */
+    fun onExcludedKeywordsChange(value: List<String>) {
+        if (value == excludedKeywords) return
+        excludedKeywords = value
+        if (queries.isEmpty()) return
+        queries = queries.map { it.copy(excludedKeywords = value) }
         pager = pagerFor(queries)
     }
 
@@ -637,8 +672,11 @@ fun SearchContent(
             excludedTags = state.excludedTags,
             categories = state.categories,
             excludedCategories = state.excludedCategories,
+            keywords = state.keywords,
+            excludedKeywords = state.excludedKeywords,
             tagSuggestions = tagSuggestions,
-            onApply = { newSort, newFinished, newTags, newExcluded, newCategories, newExcludedCategories ->
+            onApply = { newSort, newFinished, newTags, newExcluded, newCategories, newExcludedCategories,
+                newKeywords, newExcludedKeywords ->
                 showFilter = false
                 state.onSortChange(newSort)
                 state.onFinishedChange(newFinished)
@@ -646,6 +684,8 @@ fun SearchContent(
                 state.onExcludedTagsChange(newExcluded)
                 state.onCategoriesChange(newCategories)
                 state.onExcludedCategoriesChange(newExcludedCategories)
+                state.onKeywordsChange(newKeywords)
+                state.onExcludedKeywordsChange(newExcludedKeywords)
             },
             onDismiss = { showFilter = false },
         )

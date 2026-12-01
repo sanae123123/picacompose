@@ -247,6 +247,7 @@ internal object MiuixRenderer : SkinRenderer {
         confirmButton: @Composable () -> Unit,
         dismissButton: (@Composable () -> Unit)?,
         pop: DialogPop?,
+        leadingButton: (@Composable () -> Unit)?,
     ) {
         val colors = MiuixTheme.colorScheme
         // 调用方自己接了手势就用它的，不然这里补一个，保证进出场有动画。
@@ -260,11 +261,12 @@ internal object MiuixRenderer : SkinRenderer {
             title = title,
             text = text,
             // 返回手势必须注册在 Dialog 内部才会排到最前面；按钮槽一定存在，借它挂一下。
+            // 三个按钮都由 DialogButtonRow 排：Material3 那个槽自己推不到最左。
             confirmButton = {
                 host.BackGesture()
-                confirmButton()
+                DialogButtonRow(leadingButton, confirmButton, dismissButton)
             },
-            dismissButton = dismissButton,
+            dismissButton = null,
         )
     }
 

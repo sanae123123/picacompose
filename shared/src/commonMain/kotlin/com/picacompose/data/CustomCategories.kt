@@ -23,12 +23,17 @@ data class CustomQuery(
     val categories: List<String> = emptyList(),
     /** 不要这些分类。 */
     val excludedCategories: List<String> = emptyList(),
+    /** 关键词白名单：标题、作者或简介里得带这些词（不分大小写）。 */
+    val keywords: List<String> = emptyList(),
+    /** 关键词黑名单：标题、作者或简介里带这些词的本子不要。 */
+    val excludedKeywords: List<String> = emptyList(),
 ) {
     /** 有没有设过筛选：列表上要标一下，不然看不出这条带条件。 */
     val hasFilter: Boolean
         get() = sort != null || finished != null ||
             tags.isNotEmpty() || excludedTags.isNotEmpty() ||
-            categories.isNotEmpty() || excludedCategories.isNotEmpty()
+            categories.isNotEmpty() || excludedCategories.isNotEmpty() ||
+            keywords.isNotEmpty() || excludedKeywords.isNotEmpty()
 }
 
 /**
@@ -151,6 +156,8 @@ object CustomCategories {
         query.excludedTags.joinToString(STORE_ITEM_SEP, transform = ::storeEscape),
         query.categories.joinToString(STORE_ITEM_SEP, transform = ::storeEscape),
         query.excludedCategories.joinToString(STORE_ITEM_SEP, transform = ::storeEscape),
+        query.keywords.joinToString(STORE_ITEM_SEP, transform = ::storeEscape),
+        query.excludedKeywords.joinToString(STORE_ITEM_SEP, transform = ::storeEscape),
     ).joinToString(STORE_FIELD_SEP)
 
     private fun load(): List<CustomCategory> =
@@ -194,6 +201,9 @@ object CustomCategories {
             // 老数据没有这两项，缺了就当空。
             categories = listAt(5),
             excludedCategories = listAt(6),
+            // 关键词是后来加的，老数据没这两项，缺了当空。
+            keywords = listAt(7),
+            excludedKeywords = listAt(8),
         )
     }
 
@@ -221,5 +231,16 @@ fun CustomQuery.matches(comic: ComicSummary): Boolean {
     if (excludedTags.any { tag -> comic.tags.any { it.equals(tag, ignoreCase = true) } }) return false
     if (categories.any { c -> comic.categories.none { it.equals(c, ignoreCase = true) } }) return false
     if (excludedCategories.any { c -> comic.categories.any { it.equals(c, ignoreCase = true) } }) return false
+    if (keywords.any { word -> !comic.hitsKeyword(word) }) return false
+    if (excludedKeywords.any { word -> comic.hitsKeyword(word) }) return false
     return true
+}
+
+/** 标题、作者或简介里带这个词（不分大小写）。三处都没命中才算没带。 */
+fun ComicSummary.hitsKeyword(word: String): Boolean {
+    val w = word.trim()
+    if (w.isEmpty()) return false
+    if (title.contains(w, ignoreCase = true)) return true
+    if (author?.contains(w, ignoreCase = true) == true) return true
+    return description?.contains(w, ignoreCase = true) == true
 }

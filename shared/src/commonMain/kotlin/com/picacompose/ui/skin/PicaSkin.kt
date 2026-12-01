@@ -1,11 +1,17 @@
 package com.picacompose.ui.skin
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -156,6 +162,7 @@ internal interface SkinRenderer {
         confirmButton: @Composable () -> Unit,
         dismissButton: (@Composable () -> Unit)?,
         pop: DialogPop?,
+        leadingButton: (@Composable () -> Unit)? = null,
     )
 
     @Composable
@@ -234,3 +241,44 @@ internal val PicaSkin.renderer: SkinRenderer
         SkinEngine.Material3 -> Material3Renderer
         SkinEngine.Ios -> IosRenderer
     }
+
+/**
+ * 对话框底部的按钮行。
+ *
+ * 没有 [leadingButton] 时就是原来那个样子：按钮排一行、都靠右。
+ * 给了就把左边那个单独顶到最左，剩下两个仍旧挤在右边 —— 筛选面板的「预设」走这条，
+ * 它跟「取消」同一行，但在最左边。
+ *
+ * 之所以不用 Material3 自己的 `dismissButton` 槽：那个槽和 `confirmButton` 被塞进同一个
+ * `Arrangement.End` 的 FlowRow，两个都往右贴，推不到最左。
+ */
+@Composable
+internal fun DialogButtonRow(
+    leadingButton: (@Composable () -> Unit)?,
+    confirmButton: @Composable () -> Unit,
+    dismissButton: (@Composable () -> Unit)?,
+) {
+    val trailing: @Composable () -> Unit = {
+        Row(
+            horizontalArrangement = Arrangement.End,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            dismissButton?.invoke()
+            // 两个按钮之间留一点，不然「取消应用」糊成一坨；只有「关闭」一个按钮时不加。
+            if (dismissButton != null) Spacer(Modifier.width(4.dp))
+            confirmButton()
+        }
+    }
+    if (leadingButton == null) {
+        trailing()
+        return
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        leadingButton()
+        trailing()
+    }
+}

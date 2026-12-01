@@ -304,6 +304,7 @@ internal object IosRenderer : SkinRenderer {
         confirmButton: @Composable () -> Unit,
         dismissButton: (@Composable () -> Unit)?,
         pop: DialogPop?,
+        leadingButton: (@Composable () -> Unit)?,
     ) {
         val colors = mdColors()
         // 调用方自己接了手势就用它的，不然这里补一个，保证进出场有动画。
@@ -318,11 +319,20 @@ internal object IosRenderer : SkinRenderer {
             title = title?.let { content -> { MiuixTextColor(colors.onSurface) { content() } } },
             text = text?.let { content -> { MiuixTextColor(colors.onSurfaceVariant) { content() } } },
             // 返回手势必须注册在 Dialog 内部才会排到最前面；按钮槽一定存在，借它挂一下。
+            // 三个按钮都由 DialogButtonRow 排：Material3 那个槽自己推不到最左。
             confirmButton = {
                 host.BackGesture()
-                MiuixTextColor(colors.primary) { confirmButton() }
+                DialogButtonRow(
+                    leadingButton = leadingButton?.let { content ->
+                        { MiuixTextColor(colors.primary) { content() } }
+                    },
+                    confirmButton = { MiuixTextColor(colors.primary) { confirmButton() } },
+                    dismissButton = dismissButton?.let { content ->
+                        { MiuixTextColor(colors.primary) { content() } }
+                    },
+                )
             },
-            dismissButton = dismissButton?.let { content -> { MiuixTextColor(colors.primary) { content() } } },
+            dismissButton = null,
         )
     }
 
