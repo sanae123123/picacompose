@@ -31,7 +31,10 @@ kotlin {
         }
 
         jvmMain.dependencies {
-            implementation(libs.ktor3.client.cio)
+            // 桌面端跟 Android 用同一套网络栈：OkHttp 有 `Dns` 钩子，能按 IP 钉目标地址、
+            // 记下每条连接落在哪台边缘。CIO 没有这个钩子，桌面端的优选、DoH、坏边缘记录
+            // 全都无从下手 —— 三条线路一起退化成系统解析。
+            implementation(libs.ktor3.client.okhttp)
         }
 
         commonTest.dependencies {
