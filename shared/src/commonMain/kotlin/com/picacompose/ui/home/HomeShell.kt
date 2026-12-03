@@ -89,6 +89,8 @@ import kotlin.math.abs
 private enum class OverlayPage {
     None, Messages, Forum, Leaderboard, Web, Comics, TagComics, Detail, Random, Reader, Search,
     Favorites, MyComments, ReadHistory, Downloads, EditProfile, GameDetail,
+    // 设置里的七个子页共用这一层，具体是哪一类看 settingsPageId。
+    SettingsSub,
 }
 
 /** 详情页栈里的一层：从哪一本、以什么 key 点进来的、退出去要回哪儿。 */
@@ -103,6 +105,7 @@ private data class DetailEntry(
 private val OverlayPage.sharedKey: String
     get() = when (this) {
         OverlayPage.Messages -> "messagesCard"
+        OverlayPage.SettingsSub -> "settingsSub"
         OverlayPage.Forum -> "forumTile"
         OverlayPage.Leaderboard -> "leaderboardTile"
         // 网页整页的 key 跟着具体磁贴走，这里只是兜底。
@@ -171,6 +174,8 @@ fun HomeShell(
     }
     // 叠在主页上的两级整页：消息（从首页卡片开）、留言板（从分类磁贴开）。
     var overlayOrdinal by rememberSaveable { mutableStateOf(OverlayPage.None.ordinal) }
+    // 设置子页开的是哪一类：设置主页那七行各自一个变形 key，靠这个知道该画哪一页。
+    var settingsPageId by rememberSaveable { mutableStateOf(SettingsPageId.Appearance.name) }
     // 分类里 isWeb 的条目：点开哪个就把它的标题 / 地址 / 变形 key 记下来。
     var webKey by rememberSaveable { mutableStateOf("webPage") }
     var webTitle by rememberSaveable { mutableStateOf("") }
@@ -614,7 +619,8 @@ fun HomeShell(
             OverlayPage.ReadHistory -> if (!fromDetail) historyListState.scrollToItem(0)
             OverlayPage.None, OverlayPage.Leaderboard, OverlayPage.Web,
             OverlayPage.Detail, OverlayPage.Random, OverlayPage.Reader,
-            OverlayPage.EditProfile, OverlayPage.Downloads, OverlayPage.GameDetail -> Unit
+            OverlayPage.EditProfile, OverlayPage.Downloads, OverlayPage.GameDetail,
+            OverlayPage.SettingsSub -> Unit
         }
     }
 
@@ -900,6 +906,16 @@ fun HomeShell(
                                         onSignOut = onSignOut,
                                         onSwitchAccount = onSwitchAccount,
                                         onOpenHelp = openHelp,
+                                        onOpenPage = { id ->
+                                            settingsPageId = id.name
+                                            overlayOrdinal = OverlayPage.SettingsSub.ordinal
+                                        },
+                                        // 七行各挂一个变形源：点哪一行就从那一行长成整页。
+                                        pageModifier = { id ->
+                                            with(shared) {
+                                                overlayBounds("settings_${id.name}", contentScope)
+                                            }
+                                        },
                                     )
                                 }
                             }
@@ -909,6 +925,8 @@ fun HomeShell(
                     // 整页本体：从按钮那一块变形到整屏，所以它自带底色、盖住底部栏。
                     val pageKey = when (page) {
                         OverlayPage.Web -> webKey
+                        // 设置子页的 key 跟着具体那一行走，跟主页那边的变形源对上。
+                        OverlayPage.SettingsSub -> "settings_$settingsPageId"
                         // 分类列表、标签列表、作者列表都是整列表页，各自带一个 key 好接变形。
                         OverlayPage.Comics, OverlayPage.TagComics -> comicKey
                         OverlayPage.Detail -> detailKey
@@ -975,6 +993,15 @@ fun HomeShell(
                                         detailReturnOrdinal = OverlayPage.Leaderboard.ordinal
                                         overlayOrdinal = OverlayPage.Detail.ordinal
                                     },
+                                )
+
+                                OverlayPage.SettingsSub -> SettingsPageContent(
+                                    page = SettingsPageId.entries.firstOrNull {
+                                        it.name == settingsPageId
+                                    } ?: SettingsPageId.Appearance,
+                                    onBack = { overlayOrdinal = OverlayPage.None.ordinal },
+                                    onOpenHelp = openHelp,
+                                    onSwitchAccount = onSwitchAccount,
                                 )
 
                                 OverlayPage.Web -> WebPageContent(

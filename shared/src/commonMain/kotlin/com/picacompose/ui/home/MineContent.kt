@@ -28,6 +28,7 @@ import com.picacompose.ui.components.PicaOutlinedButton
 import top.yukonga.miuix.kmp.basic.Text
 import com.picacompose.ui.components.PicaTextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -82,7 +83,16 @@ fun MineContent(
     val colors = MiuixTheme.colorScheme
     val scope = rememberCoroutineScope()
     // 签到成功后本地的 isPunched 会立刻翻，不等下次拉 profile。
-    var checkedIn by remember(profile) { mutableStateOf(profile.isPunched) }
+    //
+    // 这里不能写成 `remember(profile)`：签完会立刻 refreshProfile()，profile 一变
+    // remember 就重新初始化，把刚翻上去的 true 又按服务器那份覆盖掉。而服务器那边
+    // 的 isPunched 有时候还没跟上 —— 图标就重新冒出来，看着像「签了但没签上」。
+    // 改成只认「往 true 变」这一个方向：刷新回来的资料说签过了就跟着签，
+    // 但已经签过的本地状态不会被一次滞后的刷新翻回去。
+    var checkedIn by remember { mutableStateOf(profile.isPunched) }
+    LaunchedEffect(profile.isPunched) {
+        if (profile.isPunched) checkedIn = true
+    }
     var punching by remember { mutableStateOf(false) }
     var punchError by remember { mutableStateOf<String?>(null) }
     // 签到结果弹窗：成功了要有反馈，不然点完图标什么都没发生。
