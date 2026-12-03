@@ -52,15 +52,49 @@ internal object ImageHosts {
     var probeUrl: String? by mutableStateOf(null)
         private set
 
+    /** 同一张图连着几轮一台都没测出来，就该怀疑是这张图自己没了。 */
+    private var probeUrlMisses = 0
+
     /** 记一张真实图片地址当测速目标；已经有就不动。存盘，下次冷启动不用等首屏拼图。 */
     fun noteProbeUrl(url: String?) {
         if (probeUrl != null) return
         val next = url?.trim()?.takeIf { it.startsWith("http") } ?: return
         probeUrl = next
+        probeUrlMisses = 0
         hostOf(next)?.let { ImageIps.updateImageHosts(listOf(it)) }
         runCatching { RouteStore().saveProbeUrl(next) }
     }
+
+    /**
+     * 报一轮测速的结果：一台都没测出来时 [empty] 传 true。
+     *
+     * 单轮全灭多半只是网络瞬时不好，连着两轮全灭基本就是 [probeUrl] 这张图本身失效了 ——
+     * 图床会删图，也会改路径（`/static/tobs/x.jpg` 301 到 `/static/x.jpg` 这种见过），
+     * 而测速只认 `200..299`，图一消失就一轮都测不出来，池子从此冻在旧结果上。
+     *
+     * 清空之后下一次 [noteProbeUrl] 会记新的 —— `PicaImage` 每拼一张图都会叫它，所以只要
+     * 界面还在出图，很快就会换上一张能用的。
+     */
+    fun reportProbeRound(empty: Boolean) {
+        if (!empty) {
+            probeUrlMisses = 0
+            return
+        }
+        probeUrlMisses++
+        if (probeUrlMisses < PROBE_URL_MISS_LIMIT || probeUrl == null) return
+        probeUrlMisses = 0
+        probeUrl = null
+        runCatching { RouteStore().saveProbeUrl(null) }
+    }
 }
+
+/**
+ * 连着几轮全灭就换测速图。
+ *
+ * 定成 2 而不是 1：一轮全灭在弱网下很常见，一次就丢会把好好的测速图反复扔掉，
+ * 每轮都从 null 重新等图，反而永远测不成。
+ */
+private const val PROBE_URL_MISS_LIMIT = 2
 
 /**
  * 拉一次 `/init`，把图床地址记下来（内存 + 本机）。
@@ -201,6 +235,8 @@ internal suspend fun keepImageIpsFresh() {
             ImageIps.activatePreferred()
             store.saveImageIps(best)
         }
+        // 整轮全灭时看看是不是测速那张图自己没了，连续两轮就换一张。
+        ImageHosts.reportProbeRound(best.isEmpty())
         ImageIpsStatus.finish(best)
         // 等下一轮；期间收到「立刻重测」就提前开跑。
         withTimeoutOrNull(if (best.isEmpty()) RETRY_MS else INTERVAL_MS) { wakeUp.receive() }

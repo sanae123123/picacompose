@@ -4,6 +4,7 @@ import com.picacompose.ui.components.PicaSurface
 import com.picacompose.ui.components.PicaIconButton
 import com.picacompose.ui.components.PicaLinearProgress
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -50,6 +51,7 @@ import com.picacompose.data.DownloadStatus
 import com.picacompose.data.ComicDownloader
 import com.picacompose.data.ExportFormat
 import com.picacompose.data.ExportProgressStore
+import com.picacompose.data.FilterPresets
 import com.picacompose.data.exportSupported
 import com.picacompose.data.rememberExportLauncher
 import com.picacompose.data.pica
@@ -59,6 +61,8 @@ import com.picacompose.picaapi.model.ComicSummary
 import com.picacompose.picaapi.model.Creator
 import com.picacompose.picaapi.model.Episode
 import com.picacompose.ui.components.PicaGlyph
+import com.picacompose.ui.components.PicaAlertDialog
+import com.picacompose.ui.components.PicaTextButton
 import com.picacompose.ui.components.PicaToast
 import com.picacompose.ui.components.PicaCircularProgress
 import com.picacompose.ui.components.PicaImageViewer
@@ -760,6 +764,8 @@ private fun DetailHero(
 ) {
     val colors = MiuixTheme.colorScheme
     val cover = detail.thumb.url()
+    // 长按标签弹的确认框：记着问的是哪一个，null 就是没弹。
+    var blockedTag by remember { mutableStateOf<String?>(null) }
     Column(Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 10.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
             PicaImage(
@@ -842,7 +848,11 @@ private fun DetailHero(
                                 modifier = Modifier
                                     .then(tagModifier(tag))
                                     .clip(RoundedCornerShape(6.dp))
-                                    .clickable { onSearchTag(tag) },
+                                    // 点一下看同类；长按问「要不要以后都别看到这个标签」。
+                                    .combinedClickable(
+                                        onClick = { onSearchTag(tag) },
+                                        onLongClick = { blockedTag = tag },
+                                    ),
                             ) {
                                 Text(
                                     text = "#$tag",
@@ -853,6 +863,13 @@ private fun DetailHero(
                             }
                         }
                     }
+                    // 长按能屏蔽这件事不写出来没人会去试，点一下能用是显性的，长按是隐性的。
+                    Spacer(Modifier.height(5.dp))
+                    Text(
+                        text = "长按标签可以把它加进默认屏蔽",
+                        style = MiuixTheme.textStyles.footnote2,
+                        color = colors.onSurfaceSecondary.copy(alpha = 0.75f),
+                    )
                 }
             }
         }
@@ -902,6 +919,43 @@ private fun DetailHero(
         detail.creator?.let { creator ->
             Spacer(Modifier.height(12.dp))
             UploaderCard(creator = creator, onClick = onOpenUploader)
+        }
+
+        // 长按标签的确认框。写进「默认规则」那条预设，不另起一条 —— 屏蔽项就该待在基线里，
+        // 列表里点「不使用」回到这套条件时它依然管用；另存一条就只有手动套用才生效。
+        val pending = blockedTag
+        if (pending != null) {
+            PicaAlertDialog(
+                onDismissRequest = { blockedTag = null },
+                title = { Text("加入默认屏蔽？") },
+                text = {
+                    Text(
+                        text = "以后列表里带「$pending」标签的本子都会挡掉。这一条会写进" +
+                            "「${FilterPresets.DEFAULT_NAME}」，跟设置里那个「默认筛选规则」改的是同一份。",
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = colors.onSurfaceSecondary,
+                    )
+                },
+                confirmButton = {
+                    PicaTextButton(onClick = {
+                        val base = FilterPresets.defaultQuery
+                        FilterPresets.update(
+                            FilterPresets.DEFAULT_NAME,
+                            base.copy(
+                                // 不分大小写去重：同一个标签在不同本子上可能大小写不一样，
+                                // 重复塞进去只会在预设里留一堆看着一样的条目。
+                                excludedTags = (base.excludedTags + pending)
+                                    .distinctBy { it.lowercase() },
+                            ),
+                        )
+                        blockedTag = null
+                        PicaToast.show("已屏蔽标签「$pending」")
+                    }) { Text("加入屏蔽") }
+                },
+                dismissButton = {
+                    PicaTextButton(onClick = { blockedTag = null }) { Text("算了") }
+                },
+            )
         }
     }
 }

@@ -26,7 +26,9 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.LocalPlatformContext
 import com.picacompose.data.APP_VERSION
 import com.picacompose.data.ContentFilter
+import com.picacompose.data.CustomQuery
 import com.picacompose.data.DownloadPreferences
+import com.picacompose.data.FilterPresets
 import com.picacompose.data.ImageIpsStatus
 import com.picacompose.data.LinePreferences
 import com.picacompose.data.LineRouter
@@ -148,14 +150,20 @@ internal fun AppearanceSettingsPage(onBack: () -> Unit) {
 }
 
 /**
- * 内容过滤：两个全局开关，影响所有漫画列表。
+ * 内容过滤：两个全局开关，外加「默认筛选规则」的入口。
  *
- * 默认都关，第一次登录时会问一次；改完立刻落盘，下次冷启动按新的来。
+ * 打开和关闭都默认关，第一次登录时会问一次；改完立刻落盘，下次冷启动按新的来。
+ *
+ * 默认规则那条预设是列表和搜索「清掉筛选」之后回到的基线，所以它值得在设置里给个正经入口 ——
+ * 以前只能进列表、开筛选面板、点「预设」、长按「默认规则」才够得着，四层深。
  */
 @Composable
 internal fun ContentFilterSettingsPage(onBack: () -> Unit) {
     var noHOnly by remember { mutableStateOf(ContentFilter.enabled) }
     var hideAi by remember { mutableStateOf(ContentFilter.hideAi) }
+    var ruleEditorOpen by remember { mutableStateOf(false) }
+    // `defaultQuery` 是现取的（读 FilterPresets.items 这个快照状态），改完这里会跟着重组。
+    val defaultRule = FilterPresets.defaultQuery
     SettingsPageScaffold(title = "内容过滤", onBack = onBack) {
         item {
             PicaCard {
@@ -184,8 +192,81 @@ internal fun ContentFilterSettingsPage(onBack: () -> Unit) {
                 )
             }
         }
+        item {
+            Spacer(Modifier.height(12.dp))
+            PicaCard {
+                PickerRow(
+                    icon = PicaIcon.Filter,
+                    title = "默认筛选规则",
+                    value = defaultRuleSummary(defaultRule),
+                    onClick = { ruleEditorOpen = true },
+                )
+            }
+        }
+        item {
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = "列表和搜索里点「不使用」之后回到的就是这套条件。这里改的其实就是预设里" +
+                    "「${FilterPresets.DEFAULT_NAME}」那一条，两处改的是同一份。",
+                style = MiuixTheme.textStyles.footnote1,
+                color = MiuixTheme.colorScheme.onSurfaceSecondary,
+                modifier = Modifier.padding(horizontal = 4.dp),
+            )
+        }
+    }
+
+    if (ruleEditorOpen) {
+        // 直接复用列表页那个筛选面板：同一套条件、同一套手感，写完落回默认规则那条预设。
+        // 长按预设、新建预设这些能力跟着一起带过来，在设置里也能用，不算多出来的东西。
+        ComicFilterDialog(
+            sort = defaultRule.sort,
+            finished = ComicFinished.entries.firstOrNull { it.value == defaultRule.finished }
+                ?: ComicFinished.All,
+            tags = defaultRule.tags,
+            excludedTags = defaultRule.excludedTags,
+            tagSuggestions = emptyList(),
+            onApply = { newSort, newFinished, newTags, newExcluded, newCategories,
+                newExcludedCategories, newKeywords, newExcludedKeywords ->
+                FilterPresets.update(
+                    FilterPresets.DEFAULT_NAME,
+                    CustomQuery(
+                        keyword = "",
+                        sort = newSort,
+                        finished = newFinished.value,
+                        tags = newTags,
+                        excludedTags = newExcluded,
+                        categories = newCategories,
+                        excludedCategories = newExcludedCategories,
+                        keywords = newKeywords,
+                        excludedKeywords = newExcludedKeywords,
+                    ),
+                )
+                ruleEditorOpen = false
+            },
+            onDismiss = { ruleEditorOpen = false },
+            categories = defaultRule.categories,
+            excludedCategories = defaultRule.excludedCategories,
+            keywords = defaultRule.keywords,
+            excludedKeywords = defaultRule.excludedKeywords,
+        )
     }
 }
+
+/** 把默认规则那六组条件说成一行，给设置项当值显示。 */
+private fun defaultRuleSummary(query: CustomQuery): String = buildList {
+    if (query.categories.isNotEmpty()) add("只要 ${query.categories.size} 个分类")
+    if (query.excludedCategories.isNotEmpty()) add("排除 ${query.excludedCategories.size} 个分类")
+    if (query.tags.isNotEmpty()) add("只要 ${query.tags.size} 个标签")
+    if (query.excludedTags.isNotEmpty()) add("排除 ${query.excludedTags.size} 个标签")
+    if (query.keywords.isNotEmpty()) add("包含 ${query.keywords.size} 个词")
+    if (query.excludedKeywords.isNotEmpty()) add("屏蔽 ${query.excludedKeywords.size} 个词")
+    when (query.finished) {
+        true -> add("只看完结")
+        false -> add("只看连载")
+        null -> Unit
+    }
+    if (!query.sort.isNullOrBlank()) add("排序 ${query.sort}")
+}.joinToString(" · ").ifEmpty { "什么都不筛" }
 
 /**
  * 账号：记住账号、当前账号、多账号切换。
