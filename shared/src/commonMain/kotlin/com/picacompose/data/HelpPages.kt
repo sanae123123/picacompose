@@ -36,6 +36,7 @@ object HelpPages {
         name.endsWith(".jpg", ignoreCase = true) || name.endsWith(".jpeg", ignoreCase = true) ->
             "image/jpeg"
         name.endsWith(".png", ignoreCase = true) -> "image/png"
+        name.endsWith(".webp", ignoreCase = true) -> "image/webp"
         name.endsWith(".css") -> "text/css; charset=utf-8"
         name.endsWith(".js") -> "text/javascript; charset=utf-8"
         else -> "application/octet-stream"
@@ -43,5 +44,5 @@ object HelpPages {
 
     private const val VERSION_TOKEN = "{{VERSION}}"
 
-    private val ASSET_EXTENSIONS = listOf(".jpg", ".jpeg", ".png", ".css", ".js")
+    private val ASSET_EXTENSIONS = listOf(".webp", ".jpg", ".jpeg", ".png", ".css", ".js")
 }
