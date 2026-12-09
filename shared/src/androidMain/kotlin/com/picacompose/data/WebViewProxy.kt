@@ -31,11 +31,13 @@ object WebViewProxy {
     fun isSupported(): Boolean = controller != null
 
     /**
-     * 打开没有。现在默认关着：这条链路还在验证，别让它影响正常浏览。
+     * 打开没有。默认是开的：内置浏览器的流量就该走这条口子，不然 Cloudflare 后面的站点
+     * 只能吃系统解析的结果。
      *
-     * 用持久化开关而不是写死 false，以后在设置里加个开关就能直接接上。
+     * 存的是一个「关掉」的标记而不是「打开」：没写过这个键的设备装完就是开的，
+     * 出问题的人写个 `0` 就能退回直连，不用等新版本。
      */
-    fun isEnabled(): Boolean = kv.get(ENABLED_KEY) == "1"
+    fun isEnabled(): Boolean = kv.get(ENABLED_KEY) != "0"
 
     private const val ENABLED_KEY = "webview.proxyEnabled"
 

@@ -36,7 +36,7 @@ actual fun PlatformWebView(
     // 内嵌浏览器的流量走本机代理口：挂在 Cloudflare 后面的站点会被换成优选 IP。
     // 设备不支持代理覆盖（老 WebView / 老系统）就什么都不做，行为跟以前一样。
     LaunchedEffect(Unit) {
-        // 代理还在验证阶段，默认关着；开关打开且设备支持才走。
+        // 默认走代理口；设备不支持代理覆盖（老 WebView / 老系统）就退回直连。
         if (!WebViewProxy.isEnabled() || !WebViewProxy.isSupported()) return@LaunchedEffect
         val port = runCatching {
             LocalHttpServer.startProxy { host, targetPort -> WebViewProxy.resolve(host, targetPort) }
