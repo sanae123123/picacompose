@@ -43,6 +43,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import com.picacompose.data.ContentFilter
 import com.picacompose.data.pica
 import com.picacompose.picaapi.model.CollectionGroup
@@ -61,6 +63,13 @@ class HomeFeedState {
         internal set
     var error by mutableStateOf<String?>(null)
         internal set
+
+    /** 「猜你喜欢」那一排，走 `GET comics/random`。单独留个错误，别和上面的推荐混着报。 */
+    var guesses by mutableStateOf<List<ComicSummary>?>(null)
+        internal set
+    var guessError by mutableStateOf<String?>(null)
+        internal set
+
     var reload by mutableStateOf(0)
         internal set
 
@@ -71,6 +80,7 @@ class HomeFeedState {
     /** 下拉刷新：先清掉旧的，让 [load] 真去拉一次。 */
     internal suspend fun refresh() {
         collections = null
+        guesses = null
         load()
     }
 
@@ -80,19 +90,28 @@ class HomeFeedState {
     internal suspend fun load() {
         // 已经拉到了就不动，免得每次回到首页都闪一下 loading；
         // 但内容过滤开关变过就得重来，不然旧列表会一直留在屏幕上。
-        if (collections != null && loadedFilterVersion == ContentFilter.version) return
+        if (collections != null && guesses != null && loadedFilterVersion == ContentFilter.version) return
         loadedFilterVersion = ContentFilter.version
         error = null
-        catchingLoad { pica.comics.collections() }
-            .onSuccess { groups ->
-                // 开关开着时，把筛完一组都不剩的分组也去掉，免得首页一堆空行。
-                collections = groups
-                    .map { group ->
-                        group.copy(comics = group.comics.filter { ContentFilter.allows(it) })
-                    }
-                    .filter { it.comics.isNotEmpty() }
-            }
-            .onFailure { error = it.message ?: "推荐没拉到" }
+        guessError = null
+        // 两块各拉各的：猜你喜欢挂了不该把上面的官方合辑一起打掉。
+        coroutineScope {
+            val groupsJob = async { catchingLoad { pica.comics.collections() } }
+            val guessesJob = async { catchingLoad { pica.comics.random() } }
+            groupsJob.await()
+                .onSuccess { groups ->
+                    // 开关开着时，把筛完一组都不剩的分组也去掉，免得首页一堆空行。
+                    collections = groups
+                        .map { group ->
+                            group.copy(comics = group.comics.filter { ContentFilter.allows(it) })
+                        }
+                        .filter { it.comics.isNotEmpty() }
+                }
+                .onFailure { error = it.message ?: "推荐没拉到" }
+            guessesJob.await()
+                .onSuccess { list -> guesses = list.filter { ContentFilter.allows(it) } }
+                .onFailure { guessError = it.message ?: "猜你喜欢没拉到" }
+        }
     }
 }
 
@@ -180,6 +199,29 @@ fun HomeContent(
             }
             Spacer(Modifier.height(14.dp))
         }
+        item {
+            Spacer(Modifier.height(2.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                QuickCard(
+                    icon = PicaIcon.Notice,
+                    title = "公告",
+                    subtitle = "站里的通知",
+                    onClick = { showAnnouncements = true },
+                    modifier = Modifier.weight(1f),
+                )
+                QuickCard(
+                    icon = PicaIcon.Mail,
+                    title = "消息",
+                    subtitle = "回复和通知",
+                    badge = messagesUnread,
+                    onClick = onOpenMessages,
+                    // 点下去这张卡会长成消息页，bound 的 key 和消息页那边对上。
+                    modifier = Modifier.weight(1f).then(messagesCardModifier),
+                )
+            }
+            Spacer(Modifier.height(14.dp))
+        }
+
         val groups = collections
         when {
             collectionError != null -> item {
@@ -211,26 +253,13 @@ fun HomeContent(
             }
         }
 
-        item {
-            Spacer(Modifier.height(2.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                QuickCard(
-                    icon = PicaIcon.Notice,
-                    title = "公告",
-                    subtitle = "站里的通知",
-                    onClick = { showAnnouncements = true },
-                    modifier = Modifier.weight(1f),
-                )
-                QuickCard(
-                    icon = PicaIcon.Mail,
-                    title = "消息",
-                    subtitle = "回复和通知",
-                    badge = messagesUnread,
-                    onClick = onOpenMessages,
-                    // 点下去这张卡会长成消息页，bound 的 key 和消息页那边对上。
-                    modifier = Modifier.weight(1f).then(messagesCardModifier),
-                )
-            }
+        item(key = "guess-you-like") {
+            GuessYouLikeSection(
+                comics = feed.guesses,
+                error = feed.guessError,
+                onOpenComic = onOpenComic,
+                coverModifier = comicCoverModifier,
+            )
         }
     }
 
@@ -272,6 +301,65 @@ private fun CollectionSection(
                     modifier = coverModifier(key),
                     onClick = { onOpenComic(comic, key) },
                 )
+            }
+        }
+        Spacer(Modifier.height(22.dp))
+    }
+}
+
+/**
+ * 「猜你喜欢」：走 `GET comics/random`，一次 20 条、没有分页，所以横着滑就行。
+ *
+ * 官方那边标题是本地字符串，数据是服务端随机池——所以每次下拉刷新都会换一批，
+ * 这才是「猜」的含义。内容过滤开着时同样要筛，不然首页底部会漏出带标记的封面。
+ */
+@Composable
+private fun GuessYouLikeSection(
+    comics: List<ComicSummary>?,
+    error: String?,
+    onOpenComic: (ComicSummary, String) -> Unit,
+    coverModifier: @Composable (String) -> Modifier,
+) {
+    val colors = MiuixTheme.colorScheme
+    Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "猜你喜欢",
+                style = MiuixTheme.textStyles.title4,
+                color = colors.onSurface,
+            )
+            if (comics != null && comics.isNotEmpty()) {
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = "${comics.size} 本",
+                    style = MiuixTheme.textStyles.footnote1,
+                    color = colors.onSurfaceSecondary,
+                )
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        when {
+            error != null -> Text(
+                text = error,
+                style = MiuixTheme.textStyles.footnote1,
+                color = colors.error,
+            )
+
+            comics == null -> LoadingBlock("正在猜…")
+            comics.isEmpty() -> EmptyBlock(
+                if (ContentFilter.enabled) "开着「只看无 H」，这批随机里没有带标记的作品" else "这次没猜出什么",
+            )
+
+            else -> LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                items(comics, key = { it.id }) { comic ->
+                    // 和官方合集用不同的前缀，同一本同时出现在两块里也不会撞变形 key。
+                    val key = "homeGuess-${comic.id}"
+                    ComicCover(
+                        comic = comic,
+                        modifier = coverModifier(key),
+                        onClick = { onOpenComic(comic, key) },
+                    )
+                }
             }
         }
         Spacer(Modifier.height(22.dp))
