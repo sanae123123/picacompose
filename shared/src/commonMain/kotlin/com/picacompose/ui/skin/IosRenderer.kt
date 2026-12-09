@@ -507,6 +507,9 @@ internal object IosRenderer : SkinRenderer {
             style = CupertinoTheme.typography.largeTitle,
             fontWeight = FontWeight.Bold,
             color = colors.label,
+            // 本子名可以长到离谱，工具栏只能给一行：多的用点收掉，别换行把工具栏撑高。
+            maxLines = 1,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
         )
     }
 

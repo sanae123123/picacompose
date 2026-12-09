@@ -439,6 +439,10 @@ internal object MiuixRenderer : SkinRenderer {
             text = text,
             style = MiuixTheme.textStyles.title2,
             color = MiuixTheme.colorScheme.onBackground,
+            // 本子名可以长到离谱，工具栏只能给一行：多的用点收掉，别换行把工具栏撑高。
+            maxLines = 1,
+            softWrap = false,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             modifier = modifier,
         )
     }
