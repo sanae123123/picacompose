@@ -5,6 +5,7 @@ import com.picacompose.ui.components.PicaIconButton
 import com.picacompose.ui.components.PicaCircularProgress
 import com.picacompose.ui.components.PicaLinearProgress
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.FlowRow
@@ -163,16 +164,19 @@ fun MineContent(
                         }
                         if (slogan.isNotEmpty()) {
                             Spacer(Modifier.height(12.dp))
-                            Text(
-                                text = slogan,
-                                style = MiuixTheme.textStyles.body1,
-                                color = colors.onSurfaceSecondary,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                textAlign = TextAlign.Center,
-                                modifier = Modifier.fillMaxWidth(),
-                                onTextLayout = { sloganOverflows = it.hasVisualOverflow },
-                            )
+                            // 自己写的签名也是文字，想要就让人选走；下面「展开」是独立按钮，不受影响。
+                            SelectionContainer {
+                                Text(
+                                    text = slogan,
+                                    style = MiuixTheme.textStyles.body1,
+                                    color = colors.onSurfaceSecondary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    onTextLayout = { sloganOverflows = it.hasVisualOverflow },
+                                )
+                            }
                             if (sloganOverflows) {
                                 Text(
                                     text = "展开",

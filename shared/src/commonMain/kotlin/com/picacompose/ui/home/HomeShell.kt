@@ -977,6 +977,7 @@ fun HomeShell(
                                     repliedRootId = forumFeed.repliedRootId,
                                     repliedTick = forumFeed.repliedTick,
                                     onReplied = forumFeed::notifyReplied,
+                                    frames = forumFeed.frames,
                                 )
 
                                 OverlayPage.Leaderboard -> LeaderboardContent(

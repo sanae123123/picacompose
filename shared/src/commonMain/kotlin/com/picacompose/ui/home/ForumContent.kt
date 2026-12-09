@@ -53,6 +53,8 @@ fun ForumContent(
     repliedTick: Int = 0,
     /** 收到回复成功的通知，记到 [CommentFeed] 里让对应那一行去刷新。 */
     onReplied: (rootId: String) -> Unit = {},
+    /** 补回来的头像框，由 [HomeShell] 那份 [CommentFeed] 持有。 */
+    frames: AvatarFrames? = null,
 ) {
     val colors = MiuixTheme.colorScheme
     val scope = rememberCoroutineScope()
@@ -104,6 +106,7 @@ fun ForumContent(
                 emptyText = "还没有人留言",
                 repliedRootId = repliedRootId,
                 repliedTick = repliedTick,
+                frames = frames,
             )
         }
         CommentComposer(

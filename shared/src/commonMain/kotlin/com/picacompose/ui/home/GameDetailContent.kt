@@ -8,6 +8,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -228,6 +229,7 @@ fun GameDetailContent(
                         emptyText = "还没有人聊这个游戏",
                         repliedRootId = state.commentFeed.repliedRootId,
                         repliedTick = state.commentFeed.repliedTick,
+                        frames = state.commentFeed.frames,
                     )
                 }
             }
@@ -498,14 +500,16 @@ private fun ExpandableSection(title: String, text: String) {
             color = colors.onSurface,
             modifier = Modifier.padding(bottom = 8.dp),
         )
-        Text(
-            text = text,
-            style = MiuixTheme.textStyles.body1,
-            color = colors.onSurfaceSecondary,
-            maxLines = if (expanded) Int.MAX_VALUE else 6,
-            overflow = TextOverflow.Ellipsis,
-            onTextLayout = { if (!expanded) overflowed = it.hasVisualOverflow },
-        )
+        SelectionContainer {
+            Text(
+                text = text,
+                style = MiuixTheme.textStyles.body1,
+                color = colors.onSurfaceSecondary,
+                maxLines = if (expanded) Int.MAX_VALUE else 6,
+                overflow = TextOverflow.Ellipsis,
+                onTextLayout = { if (!expanded) overflowed = it.hasVisualOverflow },
+            )
+        }
         if (overflowed || expanded) {
             PicaTextButton(onClick = { expanded = !expanded }) {
                 Text(

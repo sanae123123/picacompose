@@ -4,6 +4,7 @@ import com.picacompose.ui.components.PicaSurface
 import com.picacompose.ui.components.PicaIconButton
 import com.picacompose.ui.components.PicaLinearProgress
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -583,6 +584,7 @@ fun ComicDetailContent(
                     repliedRootId = state.commentFeed.repliedRootId,
                     repliedTick = state.commentFeed.repliedTick,
                     itemModifier = contentSlide,
+                    frames = state.commentFeed.frames,
                 )
 
                 DetailTab.Recommend -> {
@@ -778,13 +780,16 @@ private fun DetailHero(
                     .clickable(enabled = cover != null) { cover?.let(onOpenCover) },
             )
             Column(Modifier.weight(1f)) {
-                Text(
-                    text = detail.title,
-                    style = MiuixTheme.textStyles.title4,
-                    color = colors.onSurface,
-                    maxLines = 3,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                // 本子名长起来能占三行，包一层让它能长按选中复制——搜同名单行时用得上。
+                SelectionContainer {
+                    Text(
+                        text = detail.title,
+                        style = MiuixTheme.textStyles.title4,
+                        color = colors.onSurface,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
                 // 作者照接口给的原样显示，不拆人名；下面那行是接口单独回的汉化组（翻译/出版那类），
                 // 有才显示，没有就不占位，两行都能点开各自的本子列表。
                 val author = detail.author?.takeIf { it.isNotBlank() }
@@ -907,12 +912,14 @@ private fun DetailHero(
                 color = colors.surface,
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Text(
-                    text = description,
-                    style = MiuixTheme.textStyles.footnote1,
-                    color = colors.onSurfaceSecondary,
-                    modifier = Modifier.padding(12.dp),
-                )
+                SelectionContainer {
+                    Text(
+                        text = description,
+                        style = MiuixTheme.textStyles.footnote1,
+                        color = colors.onSurfaceSecondary,
+                        modifier = Modifier.padding(12.dp),
+                    )
+                }
             }
         }
 

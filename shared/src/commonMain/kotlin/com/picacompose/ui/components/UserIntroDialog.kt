@@ -2,6 +2,7 @@ package com.picacompose.ui.components
 
 import com.picacompose.ui.components.PicaCircularProgress
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -94,20 +95,24 @@ fun UserIntroDialog(
                 }
                 if (!detail.isNullOrBlank()) {
                     Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = detail,
-                        style = MiuixTheme.textStyles.footnote2,
-                        color = colors.onSurfaceSecondary,
-                    )
+                    SelectionContainer {
+                        Text(
+                            text = detail,
+                            style = MiuixTheme.textStyles.footnote2,
+                            color = colors.onSurfaceSecondary,
+                        )
+                    }
                 }
                 Spacer(Modifier.height(12.dp))
                 when {
-                    !slogan.isNullOrBlank() -> Text(
-                        text = slogan,
-                        style = MiuixTheme.textStyles.body1,
-                        color = colors.onSurfaceSecondary,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    !slogan.isNullOrBlank() -> SelectionContainer {
+                        Text(
+                            text = slogan,
+                            style = MiuixTheme.textStyles.body1,
+                            color = colors.onSurfaceSecondary,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
                     loading -> PicaCircularProgress(
 color = colors.primary,
 modifier = Modifier.size(20.dp),
@@ -152,6 +157,13 @@ fun UserProfileDialog(
     seedExp: Int? = null,
     seedGender: String? = null,
     seedFrame: String? = null,
+    /**
+     * 资料拉回来时把头像框回抛给调用方。
+     *
+     * 评论列表接口对 `_user.character` 时给时不给，资料接口稳定有；点开一次简介就把框
+     * 记回列表那份缓存，外面卡片下次重组成框，不用再等列表接口哪天想起来给。
+     */
+    onFrameLoaded: ((userId: String, frameUrl: String?) -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     var profile by remember(userId) { mutableStateOf<UserProfile?>(null) }
@@ -160,7 +172,10 @@ fun UserProfileDialog(
 
     LaunchedEffect(userId) {
         runCatching { pica.users.profileById(userId) }
-            .onSuccess { profile = it }
+            .onSuccess {
+                profile = it
+                onFrameLoaded?.invoke(userId, it.character)
+            }
             .onFailure { error = it.message ?: "资料没拉到" }
     }
 

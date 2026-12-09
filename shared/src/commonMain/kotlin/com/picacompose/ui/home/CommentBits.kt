@@ -1,6 +1,8 @@
 package com.picacompose.ui.home
 
 import com.picacompose.ui.components.PicaSurface
+import com.picacompose.ui.components.PicaDropdownMenu
+import com.picacompose.ui.components.PicaDropdownMenuItem
 import com.picacompose.ui.components.PicaButton
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
@@ -41,6 +43,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -69,6 +72,11 @@ import com.picacompose.ui.components.UserProfileDialog
 import com.picacompose.ui.components.rememberDialogPop
 import com.picacompose.ui.components.UserTitleBadge
 import com.picacompose.ui.components.url
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -87,15 +95,56 @@ const val FORUM_COMIC_ID = "5822a6e3ad7ede654696e482"
  * 接口把置顶评论单独放在 `topComments` 里，不混在 `comments.docs` 里，所以两套都留着；
  * 置顶的每次拉第一页时更新，翻到第几页它们都还在最上面。
  */
+/**
+ * 评论区里谁带什么头像框。
+ *
+ * 卡片读的是评论列表里的 `_user.character`，而列表接口对这个字段**时给时不给**：
+ * 同一个用户连查四次资料都带着南瓜框，列表这边却一会儿有、一会儿只剩 `characters`
+ * 那串代号。代号拼不出图床地址（`characters/boy_ladies.png`、
+ * `images/boy_ladies_m.png` 全是 404），所以它只能当「这个人有框」的信号用。
+ *
+ * 这里存一份补回来的框：列表缺的按需补拉一次资料，简介弹窗拉到也回写进来，
+ * 卡片和弹窗因此显示同一份，翻页也不会重复补。
+ */
+@Stable
+class AvatarFrames {
+    private val urls = mutableStateMapOf<String, String>()
+
+    /** 这个人的框：本地补到的优先，没补到就用列表里带的。 */
+    fun of(user: UserBasic?): String? {
+        if (user == null) return null
+        return urls[user.id] ?: user.character
+    }
+
+    fun note(userId: String?, frame: String?) {
+        if (userId.isNullOrBlank() || frame.isNullOrBlank()) return
+        urls[userId] = frame
+    }
+
+    internal fun contains(userId: String): Boolean = urls.containsKey(userId)
+}
+
 @Stable
 class CommentFeed(
     comicId: String,
+    private val scope: CoroutineScope? = null,
     /**
      * 换一套接口拉评论。游戏详情页的评论挂在 `games/{id}/comments` 上，结构一样，
      * 但 id 语义和漫画不是一套，所以不传就还按漫画走。
      */
     private val loadPage: (suspend (page: Int) -> CommentListData)? = null,
 ) {
+    /** 补回来的头像框，卡片和简介弹窗共用。 */
+    val frames = AvatarFrames()
+
+    /**
+     * 补框用的兜底作用域。
+     *
+     * 页面能把自己的 `rememberCoroutineScope()` 传进来就跟着页面取消；游戏详情的状态
+     * holder 不是 @Composable 拿不到，就退到这一个——只跑几个资料请求，页面关了也不会留着。
+     */
+    private val fallbackScope by lazy { CoroutineScope(SupervisorJob() + Dispatchers.Default) }
+
     var topComments by mutableStateOf<List<Comment>>(emptyList())
         private set
 
@@ -116,11 +165,39 @@ class CommentFeed(
         repliedTick++
     }
 
+    /**
+     * 把这一页里「有框但没带地址」的人挑出来，并发补一次资料。
+     *
+     * 只挑 `characters` 非空的：绝大多数人一个框都没有，那样一个请求都不会发。
+     * 补拉不挡列表——列表先照常出来，框晚一两帧到，卡片自己重组。
+     */
+    private fun fillFrames(data: CommentListData) {
+        val job = scope ?: fallbackScope
+        val missing = (data.topComments + data.comments.docs).asSequence()
+            .mapNotNull { it.user }
+            .filter { it.id.isNotBlank() && it.character.isNullOrBlank() && it.characters.isNotEmpty() }
+            .distinctBy { it.id }
+            .filterNot { frames.contains(it.id) }
+            .toList()
+        if (missing.isEmpty()) return
+        job.launch {
+            missing.chunked(4).forEach { chunk ->
+                chunk.map { user ->
+                    async {
+                        runCatching { pica.users.profileById(user.id) }
+                            .onSuccess { frames.note(user.id, it.character) }
+                    }
+                }.awaitAll()
+            }
+        }
+    }
+
     val pager: Pager<Comment> = Pager(
         load = { page ->
             val data = loadPage?.invoke(page) ?: pica.comments.list(comicId, page)
             // 置顶跟着第一页走，翻页不重复拉。
             if (page == 1) topComments = data.topComments
+            fillFrames(data)
             data.comments
         },
         itemKey = { it.id },
@@ -132,7 +209,10 @@ class CommentFeed(
 fun rememberCommentFeed(
     comicId: String,
     loadPage: (suspend (page: Int) -> CommentListData)? = null,
-): CommentFeed = remember(comicId) { CommentFeed(comicId, loadPage) }
+): CommentFeed {
+    val scope = rememberCoroutineScope()
+    return remember(comicId) { CommentFeed(comicId = comicId, scope = scope, loadPage = loadPage) }
+}
 
 /**
  * 进评论区时拉数据：第一次进来拉第一页，之后再进来重拉一遍并替换内容。
@@ -491,6 +571,8 @@ fun LazyListScope.commentItems(
     repliedTick: Int = 0,
     /** 套在每一行外面的修饰（详情页切分区时让内容整体滑一下，布局不变）。 */
     itemModifier: Modifier = Modifier,
+    /** 补回来的头像框；列表接口这字段时给时不给，见 [AvatarFrames]。 */
+    frames: AvatarFrames? = null,
 ) {
     // 置顶单独一份，普通列表里要是也出现同一个 id 就剔掉，免得 LazyColumn 撞 key。
     val pinned = topComments.distinctBy { it.id }
@@ -506,6 +588,7 @@ fun LazyListScope.commentItems(
                     pinned = true,
                     repliedRootId = repliedRootId,
                     repliedTick = repliedTick,
+                    frames = frames,
                 )
             }
         }
@@ -540,6 +623,7 @@ fun LazyListScope.commentItems(
                 onReply = onReply,
                 repliedRootId = repliedRootId,
                 repliedTick = repliedTick,
+                frames = frames,
             )
         }
     }
@@ -609,6 +693,37 @@ private fun LikeButton(comment: Comment, modifier: Modifier = Modifier) {
 }
 
 /**
+ * 评论卡片右下那个「…」：目前只放举报。
+ *
+ * 举报原本绑在整张卡片的长按上，现在挪出来——长按留给以后的选中复制，两个不用抢同一个手势。
+ */
+@Composable
+private fun CommentMoreButton(onReport: () -> Unit) {
+    val colors = MiuixTheme.colorScheme
+    var open by remember { mutableStateOf(false) }
+    Box {
+        PicaGlyph(
+            icon = PicaIcon.More,
+            modifier = Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .clickable { open = true }
+                .padding(horizontal = 5.dp, vertical = 3.dp)
+                .size(16.dp),
+            tint = colors.onSurfaceSecondary,
+        )
+        PicaDropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            PicaDropdownMenuItem(
+                text = { Text("举报") },
+                onClick = {
+                    open = false
+                    onReport()
+                },
+            )
+        }
+    }
+}
+
+/**
  * 一条评论：头像 + 昵称 + 时间 + 正文 + 点赞/回复。
  *
  * 有楼中楼时，点正文那一块就地展开，收起再点一次；
@@ -624,9 +739,11 @@ fun CommentRow(
     /** 刚回复过哪条根评论（id + tick）：命中这一行时刷新楼中楼，不碰主列表的滚动位置。 */
     repliedRootId: String? = null,
     repliedTick: Int = 0,
+    frames: AvatarFrames? = null,
 ) {
     val colors = MiuixTheme.colorScheme
     val avatar = comment.user?.avatar.url()
+    val frameUrl = frames?.of(comment.user) ?: comment.user?.character
     var expanded by remember(comment.id) { mutableStateOf(false) }
     var introUser by remember(comment.id) { mutableStateOf<UserBasic?>(null) }
     var reporting by remember(comment.id) { mutableStateOf(false) }
@@ -683,17 +800,22 @@ fun CommentRow(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .combinedClickable(
-                        onClick = { if (hasReplies) expanded = !expanded },
-                        onLongClick = { reporting = true },
-                    ),
+                    .clickable {
+                        // 有回复就展开/收起；一条回复都没有时，点一下直接开写回复，
+                        // 不用再去找右下角那个小字。
+                        if (hasReplies) {
+                            expanded = !expanded
+                        } else {
+                            onReply?.invoke(CommentReplyTarget(comment))
+                        }
+                    },
             ) {
                 val user = comment.user
                 if (showAvatar) {
                     if (avatar != null) {
                         UserAvatar(
                             avatarUrl = avatar,
-                            frameUrl = user?.character,
+                            frameUrl = frameUrl,
                             size = 38.dp,
                             contentDescription = user?.name,
                             modifier = Modifier.then(
@@ -765,8 +887,9 @@ fun CommentRow(
                                     .padding(horizontal = 6.dp, vertical = 3.dp),
                             )
                         }
+                        // 右侧操作靠右排：有「回复」就并排，没有就只剩那个「⋯」。
+                        Spacer(Modifier.weight(1f))
                         if (onReply != null) {
-                            Spacer(Modifier.weight(1f))
                             Text(
                                 text = "回复",
                                 style = MiuixTheme.textStyles.footnote2,
@@ -775,7 +898,9 @@ fun CommentRow(
                                     .clickable { onReply(CommentReplyTarget(comment)) }
                                     .padding(horizontal = 4.dp, vertical = 2.dp),
                             )
+                            Spacer(Modifier.width(2.dp))
                         }
+                        CommentMoreButton(onReport = { reporting = true })
                     }
                 }
             }
@@ -792,7 +917,8 @@ fun CommentRow(
                     seedLevel = user.level,
                     seedExp = user.exp,
                     seedGender = user.gender,
-                    seedFrame = user.character,
+                    seedFrame = frames?.of(user),
+                    onFrameLoaded = { id, url -> frames?.note(id, url) },
                     onDismiss = { introUser = null },
                 )
             }
@@ -805,6 +931,7 @@ fun CommentRow(
                     pager = replyPager,
                     root = comment,
                     onReply = onReply,
+                    frames = frames,
                     // 没有头像那列时就不留那 50dp 的缩进。
                     modifier = Modifier.padding(start = if (showAvatar) 50.dp else 0.dp, top = 12.dp),
                 )
@@ -820,6 +947,7 @@ private fun CommentReplies(
     root: Comment,
     onReply: ((CommentReplyTarget) -> Unit)?,
     modifier: Modifier = Modifier,
+    frames: AvatarFrames? = null,
 ) {
     val colors = MiuixTheme.colorScheme
     val scope = rememberCoroutineScope()
@@ -852,6 +980,7 @@ private fun CommentReplies(
                     onReply = onReply?.let { reply ->
                         { reply(CommentReplyTarget(root, mentionName = child.user?.name)) }
                     },
+                    frames = frames,
                 )
             }
             if (pager.hasMore) {
@@ -870,9 +999,14 @@ private fun CommentReplies(
 
 /** 楼中楼里的一条：小头像 + 昵称 + 正文 + 点赞。 */
 @Composable
-private fun ReplyRow(comment: Comment, onReply: (() -> Unit)? = null) {
+private fun ReplyRow(
+    comment: Comment,
+    onReply: (() -> Unit)? = null,
+    frames: AvatarFrames? = null,
+) {
     val colors = MiuixTheme.colorScheme
     val avatar = comment.user?.avatar.url()
+    val frameUrl = frames?.of(comment.user) ?: comment.user?.character
     val user = comment.user
     var introUser by remember(comment.id) { mutableStateOf<UserBasic?>(null) }
     var reporting by remember(comment.id) { mutableStateOf(false) }
@@ -880,13 +1014,12 @@ private fun ReplyRow(comment: Comment, onReply: (() -> Unit)? = null) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .combinedClickable(onClick = {}, onLongClick = { reporting = true })
             .padding(bottom = 10.dp),
     ) {
         if (avatar != null) {
             UserAvatar(
                 avatarUrl = avatar,
-                frameUrl = user?.character,
+                frameUrl = frameUrl,
                 size = 26.dp,
                 contentDescription = comment.user?.name,
                 modifier = Modifier.then(
@@ -949,6 +1082,8 @@ private fun ReplyRow(comment: Comment, onReply: (() -> Unit)? = null) {
                             .padding(horizontal = 4.dp, vertical = 2.dp),
                     )
                 }
+                Spacer(Modifier.weight(1f))
+                CommentMoreButton(onReport = { reporting = true })
             }
         }
     }
@@ -967,7 +1102,8 @@ private fun ReplyRow(comment: Comment, onReply: (() -> Unit)? = null) {
             seedLevel = user.level,
             seedExp = user.exp,
             seedGender = user.gender,
-            seedFrame = user.character,
+            seedFrame = frames?.of(user),
+            onFrameLoaded = { id, url -> frames?.note(id, url) },
             onDismiss = { introUser = null },
         )
     }

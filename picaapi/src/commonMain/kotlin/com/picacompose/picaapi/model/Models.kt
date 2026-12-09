@@ -142,7 +142,20 @@ data class UserBasic(
     val avatar: Thumbnail? = null,
     val level: Int = 0,
     val exp: Int = 0,
+    /**
+     * 当前装备的头像框图。
+     *
+     * 评论列表对它**时给时不给**：同一个用户连查资料连给四次，列表接口却一会儿带这个字段、
+     * 一会儿只给下面的 [characters] 数组。所以这个字段为空不代表没框，见 [characters]。
+     */
     val character: String? = null,
+    /**
+     * 拥有的头像框代号（`boy_ladies`、`melo` 这些）。
+     *
+     * 代号拼不出图床地址（`characters/boy_ladies.png`、`images/boy_ladies_m.png` 都是 404），
+     * 所以只能当「这个人到底有没有框」的信号用：非空才值得去补一次资料。
+     */
+    val characters: List<String> = emptyList(),
     val gender: String? = null,
     val verified: Boolean = false,
     val title: String? = null,
