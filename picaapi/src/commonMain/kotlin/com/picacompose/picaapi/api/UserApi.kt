@@ -108,7 +108,13 @@ class UserApi internal constructor(private val client: PicaClient) {
         client.callWithoutResult(method = HttpMethod.Put, path = "users/update-qa", bodyJson = body)
     }
 
-    /** `PUT users/avatar`，换头像；`avatar` 是图片地址或 base64。返回新头像缩略图。 */
+    /**
+     * `PUT users/avatar`，换头像。返回新头像缩略图。
+     *
+     * [avatar] 是 **Data URL**（`data:image/jpeg;base64,/9j/4AAQ...`），不是裸 base64，
+     * 也不是图片地址 —— 官方客户端在编码那一步就拼成这个形状了。
+     * 拼装在界面层做（`avatarDataUrl`），这里只管把字符串塞进 body。
+     */
     suspend fun updateAvatar(avatar: String): Thumbnail? {
         val body = client.json.encodeToString(AvatarRequest.serializer(), AvatarRequest(avatar))
         return client.call(

@@ -36,10 +36,10 @@ import com.picacompose.ui.components.PicaGlyph
 import com.picacompose.ui.components.PicaIcon
 import com.picacompose.ui.components.rememberDialogPop
 import com.picacompose.ui.components.UserAvatar
+import com.picacompose.ui.components.avatarDataUrl
 import com.picacompose.ui.components.imagePickerSupported
 import com.picacompose.ui.components.rememberImagePicker
 import com.picacompose.ui.components.url
-import kotlin.io.encoding.Base64
 import kotlinx.coroutines.launch
 
 /**
@@ -126,7 +126,7 @@ fun EditProfileContent(
             }
             if (avatarChanged) {
                 try {
-                    pica.users.updateAvatar(Base64.Default.encode(avatarBytes!!))
+                    pica.users.updateAvatar(avatarDataUrl(avatarBytes!!))
                 } catch (e: Exception) {
                     problems += "头像：${e.message ?: "提交失败"}"
                 }

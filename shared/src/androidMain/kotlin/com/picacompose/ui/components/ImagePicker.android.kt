@@ -30,10 +30,18 @@ actual fun rememberImagePicker(onPicked: (ByteArray) -> Unit): () -> Unit {
     return { launcher.launch("image/*") }
 }
 
+/** 官方客户端那一档：JPEG 85。 */
+private const val AVATAR_JPEG_QUALITY = 85
+
+/** 头像最长边；官方不缩，我们自己缩到这个尺寸。 */
+private const val AVATAR_MAX_EDGE = 512
+
 /**
- * 读相册里那张图，缩到最长边 512 再压成 JPEG。
+ * 读相册里那张图，缩到最长边 512 再压成 JPEG 85。
  *
- * 手机拍的原图动辄几 MB，base64 之后更大，服务端不一定收；头像也用不上那么大。
+ * 编码参数跟官方客户端对齐（JPEG 85、总量 5 MB 以内、一律转成 JPEG），
+ * 只有缩放这一条是我们自己加的：官方不缩放，手机原图 base64 之后能顶到六七 MB，
+ * 传上去又慢又容易撞它自己的 5 MB 上限。缩到 512 对头像够用，上限也就永远碰不到了。
  */
 private fun readAvatarBytes(
     context: android.content.Context,
@@ -42,10 +50,10 @@ private fun readAvatarBytes(
     context.contentResolver.openInputStream(uri)?.use { input ->
         val source = BitmapFactory.decodeStream(input) ?: return@runCatching null
         val longest = maxOf(source.width, source.height)
-        val bitmap = if (longest <= 512) {
+        val bitmap = if (longest <= AVATAR_MAX_EDGE) {
             source
         } else {
-            val ratio = 512f / longest
+            val ratio = AVATAR_MAX_EDGE.toFloat() / longest
             Bitmap.createScaledBitmap(
                 source,
                 (source.width * ratio).toInt().coerceAtLeast(1),
@@ -54,7 +62,7 @@ private fun readAvatarBytes(
             )
         }
         ByteArrayOutputStream().use { out ->
-            bitmap.compress(Bitmap.CompressFormat.JPEG, 88, out)
+            bitmap.compress(Bitmap.CompressFormat.JPEG, AVATAR_JPEG_QUALITY, out)
             out.toByteArray()
         }
     }
