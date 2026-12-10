@@ -779,7 +779,11 @@ internal fun AboutSettingsPage(
                     url = REPO_URL,
                     onClick = { openBrowser(REPO_URL) },
                 )
-                DetailRow(PicaIcon.ArrowRight, "接口", "picaapi 模块")
+                // 两套接口来源完全不同，别并成一行：漫画走官方那套带签名和 token 的接口，
+                // 动漫是第三方苹果CMS 采集站 —— 无鉴权、`code == 1` 才算成功、分页是
+                // `page / pagecount`。看见 `code` 不是 200 就慌的时候，翻回这两行能对上。
+                DetailRow(PicaIcon.ArrowRight, "漫画接口", "picaapi · 签名鉴权")
+                DetailRow(PicaIcon.ArrowRight, "动漫接口", "maccmsapi · 苹果CMS")
             }
         }
     }

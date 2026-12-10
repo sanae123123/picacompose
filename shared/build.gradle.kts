@@ -62,6 +62,7 @@ kotlin {
 
         commonMain.dependencies {
             api(projects.picaapi)
+            api(projects.maccmsapi)
             implementation(compose.runtime)
             implementation(compose.foundation)
             implementation(compose.material3)

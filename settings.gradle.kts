@@ -34,6 +34,7 @@ plugins {
 }
 
 include(":picaapi")
+include(":maccmsapi")
 include(":shared")
 include(":androidApp")
 include(":desktopApp")
