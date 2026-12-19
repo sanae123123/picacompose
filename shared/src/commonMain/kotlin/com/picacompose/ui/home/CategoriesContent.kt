@@ -193,7 +193,12 @@ class CategoriesState {
         categories = null
         error = null
         catchingLoad { pica.meta.categories() }
-            .onSuccess { categories = it }
+            .onSuccess { list ->
+                // 官方增删分区或换了顺序，用户拖过的那份顺序就作废（回到官方原序）。
+                // 只传服务端分区：自定义分类是本机数据，不该牵连排序。
+                SectionOrder.syncOfficial(list.map { HiddenSections.keyOf(it) })
+                categories = list
+            }
             .onFailure { error = it.message ?: "分类没拉到" }
     }
 
@@ -669,6 +674,18 @@ private fun SortSectionsDialog(
             }
         },
         confirmButton = { PicaTextButton(onClick = pop::dismiss) { Text("完成") } },
+        dismissButton = {
+            PicaTextButton(
+                onClick = {
+                    // 回到「自定义分类在前、官方分区按接口原序」：categories 这一列本身就是
+                    // 那么拼的（mergedCategories），照它重排一遍就跟从没拖过一样。
+                    dragging = null
+                    dragOffset = 0f
+                    SectionOrder.reset(categories.map { HiddenSections.keyOf(it) })
+                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                },
+            ) { Text("重置") }
+        },
     )
 }
 
