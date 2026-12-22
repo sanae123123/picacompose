@@ -4,6 +4,7 @@ import com.picacompose.picaapi.ImageIps
 import com.picacompose.picaapi.dohEngine
 import com.picacompose.picaapi.fetchBootstrap
 import com.picacompose.picaapi.pinnedEngine
+import com.picacompose.picaapi.picaLog
 import com.picacompose.picaapi.NetworkLog
 import io.ktor.client.HttpClient
 import io.ktor.client.HttpClientConfig
@@ -164,11 +165,17 @@ object LineRouter {
         // 接口和图片都从池子里取地址，出问题在池子里轮换（见 [recover]），扰动的只是地址。
         if (ImageIps.hasUsablePool) {
             poolRotations = 0
+            picaLog(NET_TAG, "有优选池（${ImageIps.preferred.size} 台），跳过线路测速")
             scope.launch { dohAddressesIfEnabled(preferences, ips) }
             return
         }
         probeJob = scope.launch {
-            val result = runCatching { probeAll(ips) }.getOrNull() ?: return@launch
+            picaLog(NET_TAG, "启动测速 线路=${line.title} 下发=${ips.size} 池=${ImageIps.ordered().take(3)}")
+            val result = runCatching { probeAll(ips) }.getOrNull()
+            if (result == null) {
+                picaLog(NET_TAG, "启动测速整轮异常，没结果")
+                return@launch
+            }
             storeResult(result)
             // 就算现在这条连得上，也换成测出来最快的那条。
             val current = store.savedLine ?: line
@@ -336,7 +343,11 @@ object LineRouter {
     /** 换完线路后的重测：只更新后台列表和存盘，不动当前线路。 */
     private suspend fun refreshProbes() {
         if (!preferences.autoProbe) return
-        val result = runCatching { probeAll(knownIps) }.getOrNull() ?: return
+        val result = runCatching { probeAll(knownIps) }.getOrNull()
+        if (result == null) {
+            picaLog(NET_TAG, "后台重测异常，没结果")
+            return
+        }
         storeResult(result)
     }
 
@@ -358,6 +369,12 @@ object LineRouter {
             fetched.isEmpty() || fetched == savedIps -> savedPin
             else -> measure(ips)
         }
+        // 一轮测速的来龙去脉都落一条：下发地址、两条线的结果、最终采用的池子。
+        picaLog(
+            NET_TAG,
+            "测速汇总 下发=${info?.addresses.orEmpty()} 采用=${ips.size} 台 " +
+                "系统=${system ?: "不通"} 下发IP=${pinned ?: "不通"}",
+        )
 
         // 测不出来的也记一条，标成不通，列表才对得齐三条线路。
         ProbeResult(
@@ -377,17 +394,32 @@ object LineRouter {
      * 待会儿真正用的那条路。
      */
     private suspend fun measure(ips: List<String>?): Long? {
+        val kind = when {
+            ips != null -> "下发IP"
+            preferences.doh -> "DoH"
+            else -> "系统解析"
+        }
         val engine = when {
             ips != null -> runCatching { pinnedEngine(ips) }.getOrNull()
             preferences.doh -> dohEngine()
             else -> null
         }
+        // 钉住的这条路按 ordered() 的顺序串行试，队头带出来，一眼能看出是不是排在死地址上。
+        val head = if (ips != null) ImageIps.ordered().take(3) else emptyList()
+        picaLog(
+            NET_TAG,
+            "测速开始 $kind 引擎=${if (ips != null) if (engine != null) "钉住" else "建不出" else "系统"} " +
+                "队头=$head",
+        )
         val client = if (engine != null) HttpClient(engine) { probe() } else HttpClient { probe() }
         return try {
             val mark = TimeSource.Monotonic.markNow()
-            client.get("https://picaapi.picacomic.com/")
-            mark.elapsedNow().inWholeMilliseconds
+            val response = client.get("https://picaapi.picacomic.com/")
+            val ms = mark.elapsedNow().inWholeMilliseconds
+            picaLog(NET_TAG, "测速通过 $kind ${response.status.value} ${ms}ms")
+            ms
         } catch (t: Throwable) {
+            picaLog(NET_TAG, "测速失败 $kind ${t::class.simpleName}: ${t.message}")
             null
         } finally {
             client.close()
@@ -401,4 +433,7 @@ object LineRouter {
             connectTimeoutMillis = 3_500
         }
     }
+
+    /** 测速日志统一挂这个 tag，`logcat -s PicaNet` 一条条看。 */
+    private const val NET_TAG = "PicaNet"
 }

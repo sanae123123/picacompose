@@ -11,6 +11,8 @@ import com.picacompose.data.applyPicaRoute
 import com.picacompose.data.dohAddressesIfEnabled
 import com.picacompose.picaapi.dohEngine
 import com.picacompose.picaapi.fetchBootstrap
+import com.picacompose.picaapi.ImageIps
+import com.picacompose.picaapi.picaLog
 import com.picacompose.picaapi.pinnedEngine
 import io.ktor.client.HttpClient
 import io.ktor.client.HttpClientConfig
@@ -165,13 +167,22 @@ class RoutingController(
             preferences.doh -> dohEngine()
             else -> null
         }
+        val head = if (line.pinnedDns) ImageIps.ordered().take(3) else emptyList()
+        picaLog(
+            NET_TAG,
+            "线路页测速开始 ${line.title} 引擎=${if (line.pinnedDns) if (engine != null) "钉住" else "建不出" else "系统"} " +
+                "队头=$head",
+        )
         val client = if (engine != null) HttpClient(engine) { probe() } else HttpClient { probe() }
         return try {
             val mark = TimeSource.Monotonic.markNow()
             // 只要连得上、有响应就行，状态码无所谓（没带签名就是 4xx）。
-            client.get("https://picaapi.picacomic.com/")
-            mark.elapsedNow().inWholeMilliseconds
+            val response = client.get("https://picaapi.picacomic.com/")
+            val ms = mark.elapsedNow().inWholeMilliseconds
+            picaLog(NET_TAG, "线路页测速通过 ${line.title} ${response.status.value} ${ms}ms")
+            ms
         } catch (t: Throwable) {
+            picaLog(NET_TAG, "线路页测速失败 ${line.title} ${t::class.simpleName}: ${t.message}")
             null
         } finally {
             client.close()
@@ -186,3 +197,6 @@ class RoutingController(
         }
     }
 }
+
+/** 测速日志统一挂这个 tag，`logcat -s PicaNet` 一条条看。 */
+private const val NET_TAG = "PicaNet"

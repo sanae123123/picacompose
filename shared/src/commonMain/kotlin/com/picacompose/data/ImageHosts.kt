@@ -58,12 +58,21 @@ internal object ImageHosts {
     /** 记一张真实图片地址当测速目标；已经有就不动。存盘，下次冷启动不用等首屏拼图。 */
     fun noteProbeUrl(url: String?) {
         if (probeUrl != null) return
-        val next = url?.trim()?.takeIf { it.startsWith("http") } ?: return
+        val next = url?.trim()?.takeIf { it.startsWith("http") && !isPlaceholderImage(it) } ?: return
         probeUrl = next
         probeUrlMisses = 0
         hostOf(next)?.let { ImageIps.updateImageHosts(listOf(it)) }
         runCatching { RouteStore().saveProbeUrl(next) }
     }
+
+    /**
+     * 默认头像这种占位小图不能当测速靶子。
+     *
+     * 优选要求每台读满 8 KiB 才算通（挡 403 和占位页），而默认头像只有三百多字节，
+     * 拿它当靶子整轮地址都会判成不通；清空后最先渲染出来的又往往是它，于是每轮全灭、
+     * 换了还是它，死循环。
+     */
+    private fun isPlaceholderImage(url: String): Boolean = "default-avatar" in url.substringBefore('?').lowercase()
 
     /**
      * 报一轮测速的结果：一台都没测出来时 [empty] 传 true。
